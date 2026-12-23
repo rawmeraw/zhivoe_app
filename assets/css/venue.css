@@ -423,8 +423,8 @@ button.pl-btn{font-family:inherit;font-size:inherit}
 .chip button:hover{opacity:1}
 [data-theme="dark"] .chip{background:rgba(255,255,255,.1)}
 /* ---------- сторисы (порт сайта) — посадка на контейнер приложения ---------- */
+/* Слева лента начинается там же, где карточки ближайших концертов
+   (.horizontal-slider-row: padding-left 2px); подпись на тайле — как
+   на сайте, в две строки с обрезкой (см. .feed-story__text). */
 #stories-mount .feed-stories{margin:0}
-#stories-mount .feed-stories .feed-stories-row{padding:8px 16px 14px}
-#stories-mount .feed-story__text{
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;
-}
+#stories-mount .feed-stories .feed-stories-row{padding:8px 12px 14px 2px}

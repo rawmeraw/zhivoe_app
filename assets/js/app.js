@@ -55,6 +55,7 @@ const state = {
   token: localStorage.getItem(TOKEN_KEY) || '',
   username: localStorage.getItem(USERNAME_KEY) || '',
   isManager: false,
+  isAdmin: false,   // проверяется автоматически по VK-пользователю
   // деталка (порт из vkminiapp_new)
   todayISO: toISO(new Date()),
   detailSlug: null,
@@ -199,7 +200,7 @@ async function api(path, opts = {}) {
   PillsLoader.show();
   const headers = { 'Accept': 'application/json' };
   if (opts.body) headers['Content-Type'] = 'application/json';
-  if (state.token) headers['Authorization'] = 'Token ' + state.token;
+  if (state.token && !opts.noauth) headers['Authorization'] = 'Token ' + state.token;
   // Таймаут: API периодически подтормаживает, а лоадер не должен
   // висеть вечно — по истечении считаем запрос неудачным.
   const ctrl = new AbortController();
@@ -630,7 +631,7 @@ function renderStoriesRow() {
   if (!sts.length) { wrap.style.display = 'none'; mount.innerHTML = ''; return; }
   wrap.style.display = '';
   mount.innerHTML =
-    '<div class="horizontal-slider feed-stories">' +
+    '<div class="horizontal-slider feed-stories" id="feed-stories-slider">' +
       '<div class="horizontal-slider-row feed-stories-row">' +
       sts.map((st, i) => `
         <a href="#/event/${encodeURIComponent(st.event_slug || '')}/" class="feed-story" data-story-index="${i}" data-story-key="${esc(st.story_key || '')}" style="--story-bg: ${esc(st.bg_color || '#f0f0f0')};">
@@ -786,51 +787,87 @@ async function checkManager() {
   return state.isManager;
 }
 
-/* Шапка: после входа вместо «Профиль» показываем имя менеджера,
-   как на сайте — ссылка ведёт на ту же вкладку управления. */
+/* Шапка: ссылку на управление показываем ТОЛЬКО админам витрины
+   (владелец сервиса или назначенные в vk_admins этой витрины).
+   Проверка — автоматическая, по VK-пользователю (sign launch-params),
+   без формы входа. */
 function updateHeaderAuth() {
   const link = $('#header-login-link');
   const tabBtn = $('#tabbar-login-btn');
-  if (!link && !tabBtn) return;
-  // Ник показываем сразу по сохранённым токену+логину — checkManager
-  // позже подтвердит или очистит, если токен протух.
-  const authed = !!(state.username && state.token);
+  const isAdmin = !!state.isAdmin;
+  if (link) link.style.display = isAdmin ? '' : 'none';
+  if (tabBtn) tabBtn.style.display = isAdmin ? '' : 'none';
+  if (!isAdmin) return;
+  const name = state.username || 'Админ';
   const span = link && link.querySelector('span');
   const icon = link && link.querySelector('i');
-  if (authed) {
-    if (span) span.textContent = state.username;
-    if (icon) icon.className = 'fa-solid fa-user';
-    if (link) link.title = 'Кабинет владельца паблика';
-  } else {
-    if (span) span.textContent = 'Профиль';
-    if (icon) icon.className = 'fa-solid fa-right-to-bracket';
-    if (link) link.title = '';
-  }
+  if (span) span.textContent = name;
+  if (icon) icon.className = 'fa-solid fa-user';
+  if (link) link.title = 'Управление витриной';
   if (tabBtn) {
     const tspan = tabBtn.querySelector('span');
     const ticon = tabBtn.querySelector('i');
-    if (tspan) tspan.textContent = authed ? state.username : 'Профиль';
+    if (tspan) tspan.textContent = name;
     if (ticon) ticon.className = 'fa-solid fa-user';
   }
 }
 
+let _vkCheck = null;
+/* Проверка «я админ?» по launch-параметрам VK (vk_user_id + sign):
+   сервер проверяет подпись, админу (владелец сервиса или vk_admins
+   этой витрины) сразу выдаёт токен. Никакого входа не нужно. */
+function vkCheckAdmin() {
+  if (state.isAdmin && state.token) return Promise.resolve(true);
+  if (_vkCheck) return _vkCheck;
+  _vkCheck = (async () => {
+    try {
+      if (!state.vkParams || !state.vkParams.sign || !state.vkUserId) return false;
+      // noauth: протухший токен из localStorage не должен ломать проверку.
+      const resp = await api(`/app/${ENTITY_SLUG}/whoami/`, {
+        method: 'POST', noauth: true,
+        body: { vk_user_id: state.vkUserId, vk_params: state.vkParams },
+      });
+      if (resp.ok && resp.data && resp.data.is_admin && resp.data.token) {
+        state.isAdmin = true;
+        state.isManager = true;
+        state.token = resp.data.token;
+        state.username = resp.data.username || 'Админ';
+        try {
+          localStorage.setItem(TOKEN_KEY, state.token);
+          localStorage.setItem(USERNAME_KEY, state.username);
+        } catch (e) {}
+      } else {
+        state.isAdmin = false;
+        state.isManager = false;
+      }
+      updateHeaderAuth();
+      if (state.tab === 'login') {
+        showAdminState();
+        if (state.isAdmin) { syncShortNameField(); loadAdminEvents(); }
+      }
+      return state.isAdmin;
+    } catch (e) {
+      return false;
+    } finally {
+      _vkCheck = null;
+    }
+  })();
+  return _vkCheck;
+}
+
 function showAdminState() {
-  const login = $('#admin-login'), panel = $('#admin-panel'), denied = $('#admin-denied');
-  if (!state.token) {
-    login.style.display = ''; panel.style.display = 'none'; denied.style.display = 'none';
-    return;
-  }
-  if (state.isManager) {
-    login.style.display = 'none'; panel.style.display = ''; denied.style.display = 'none';
-  } else {
-    login.style.display = 'none'; panel.style.display = 'none'; denied.style.display = '';
-  }
+  const panel = $('#admin-panel'), denied = $('#admin-denied');
+  const login = $('#admin-login');
+  if (login) login.style.display = 'none';
+  const isAdmin = !!(state.isAdmin && state.token);
+  if (panel) panel.style.display = isAdmin ? '' : 'none';
+  if (denied) denied.style.display = isAdmin ? 'none' : '';
 }
 
 async function renderAdmin() {
-  await checkManager();
+  await vkCheckAdmin();
   showAdminState();
-  if (state.isManager) { syncShortNameField(); loadAdminEvents(); }
+  if (state.isAdmin) { syncShortNameField(); loadAdminEvents(); }
 }
 /* Исполнителям/лейблам краткое название даёт сам менеджер (у площадки
    своё поле в карточке). Сохраняется на сущности — для всех посетителей. */
@@ -2176,6 +2213,8 @@ async function initVkAccount(){
     if(!vkId) return;
     state.vkUserId=vkId;
     state.vkParams=vkParams;
+    // Права проверяем сразу (без входа): админ увидит вкладку управления.
+    vkCheckAdmin();
     // vk_* + sign из launch-params обязательны: backend проверяет подпись.
     let recQs='city=perm&vk_user_id='+encodeURIComponent(vkId);
     if(vkParams && typeof vkParams==='object'){
@@ -2462,8 +2501,8 @@ function showEntityError(status) {
   }
   await loadAfisha();
   loadStories();
-  // VK-инициализацию не ждём: вне клиента VK bridge.send может висеть,
-  // и тогда checkManager ниже никогда не выполнится.
+  // VK-инициализацию не ждём: вне клиента VK bridge.send может висеть.
+  // initVkAccount сам проверит права админа (vkCheckAdmin / whoami).
   initVkAccount();
   // Диплинки: #/event/<slug>/ — деталка, #/timeline|#/about|#/login — вкладки.
   const m = location.hash.match(/^#\/event\/([^\/]+)\/?$/);
@@ -2472,6 +2511,4 @@ function showEntityError(status) {
     const t = location.hash.match(/^#\/(timeline|about|login)\/?$/);
     if (t) showTab(t[1]);
   }
-  // Если токен есть — проверим права заранее, чтобы вкладка открывалась сразу.
-  if (state.token) checkManager();
 })();
