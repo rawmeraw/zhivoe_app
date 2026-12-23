@@ -42,7 +42,6 @@ const USERNAME_KEY = 'dark_alley_username';
 // остальные предстоящие уходят в таймлайн «Вся афиша».
 const SLIDER_LIMIT = 10;
 const THEME_KEY = 'dark_alley_theme';
-const NAME_MODE_KEY = 'dark_alley_name_mode';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -67,7 +66,8 @@ const state = {
   // навигация / таймлайн / тема
   timelineScope: 'upcoming',
   theme: localStorage.getItem(THEME_KEY) || 'light',
-  nameMode: localStorage.getItem(NAME_MODE_KEY) || 'full',
+  nameMode: 'full', // режим названия — с сервера (name_mode сущности)
+  stories: [],
 };
 
 /* ---------- helpers ---------- */
@@ -539,6 +539,8 @@ async function loadVenue() {
     // Тема — серверная (miniapp_theme у place), единая для всех
     // пользователей; localStorage — только кэш для первой отрисовки.
     if (resp.data.miniapp_theme) applyTheme(resp.data.miniapp_theme);
+    // Настройки витрины едины для всех — берём с сервера, не из localStorage.
+    if (resp.data.name_mode) setNameMode(resp.data.name_mode, true);
     const clean = s => String(s || '').replace(/[«»"]/g, '').trim();
     document.title = `${clean(resp.data.name) || VENUE_NAME} — афиша — VK Mini App`;
     applyVenueTitle();
@@ -566,8 +568,9 @@ async function loadVenue() {
   return resp;
 }
 
-/* Название в шапке: полное (name) или краткое (short_name) — выбор
-   хранится локально, переключатель на странице «Войти» (для стаффа). */
+/* Название в шапке: полное (name) или краткое (short_name). Настройка
+   серверная (name_mode у сущности) — единая для всех посетителей;
+   переключатель в панели менеджера сохраняет её, остальные только видят. */
 function venueDisplayName() {
   const v = state.venue;
   if (!v) return VENUE_NAME;
@@ -578,15 +581,112 @@ function applyVenueTitle() {
   const el = $('#header-venue-title');
   if (el) el.textContent = venueDisplayName();
 }
-function setNameMode(mode) {
+function setNameMode(mode, fromServer) {
   state.nameMode = mode === 'short' ? 'short' : 'full';
-  try { localStorage.setItem(NAME_MODE_KEY, state.nameMode); } catch (e) {}
   $$('[data-name-mode]').forEach(b =>
     b.classList.toggle('is-active', b.dataset.nameMode === state.nameMode));
   applyVenueTitle();
+  if (fromServer || !state.isManager) return;
+  api(`/app/${ENTITY_SLUG}/manage/entity/`, {
+    method: 'PATCH', body: { name_mode: state.nameMode },
+  }).then(resp => {
+    if (resp.ok && resp.data) state.venue = resp.data;
+    else toast('Не удалось сохранить режим названия');
+  });
 }
 $$('[data-name-mode]').forEach(b =>
   b.addEventListener('click', () => setNameMode(b.dataset.nameMode)));
+
+/* ---------- сторисы витрины ---------- */
+
+async function loadStories() {
+  const resp = await api(`/app/${ENTITY_SLUG}/stories/`);
+  state.stories = (resp.ok && resp.data && resp.data.stories) || [];
+  renderStoriesRow();
+}
+function renderStoriesRow() {
+  const wrap = $('#stories-wrap'), row = $('#stories-row');
+  if (!row) return;
+  if (!state.stories.length) {
+    wrap.style.display = 'none'; row.innerHTML = ''; return;
+  }
+  wrap.style.display = '';
+  row.innerHTML = state.stories.map((st, i) => `
+    <button type="button" class="pl-story" data-story="${i}" aria-label="${esc(st.badge_text || 'История')}">
+      <span class="pl-story__ring pl-story__ring--${esc(st.badge_type || 'new')}">
+        ${st.image ? `<img class="pl-story__img" src="${esc(st.image)}" alt="" loading="lazy">`
+                   : '<span class="pl-story__img"></span>'}
+        <i class="fa-solid ${esc(st.icon || 'fa-bolt')} pl-story__icon"></i>
+      </span>
+      <span class="pl-story__label">${esc(st.badge_text || '')}</span>
+    </button>`).join('');
+  row.querySelectorAll('[data-story]').forEach(b =>
+    b.addEventListener('click', () => openStoryViewer(+b.dataset.story)));
+}
+
+let _svIdx = 0;
+function openStoryViewer(i) {
+  if (!state.stories.length) return;
+  closeStoryViewer();
+  const el = document.createElement('div');
+  el.className = 'story-viewer'; el.id = 'story-viewer';
+  document.body.appendChild(el);
+  document.body.classList.add('sv-lock');
+  _svIdx = i;
+  renderStorySlide();
+  el.addEventListener('click', ev => {
+    const z = ev.target.closest('.sv-zone');
+    if (z) { z.classList.contains('sv-zone--l') ? storyPrev() : storyNext(); return; }
+    if (ev.target.closest('.sv-close')) closeStoryViewer();
+  });
+  document.addEventListener('keydown', storyKey);
+}
+function storyKey(ev) {
+  if (ev.key === 'Escape') closeStoryViewer();
+  else if (ev.key === 'ArrowRight') storyNext();
+  else if (ev.key === 'ArrowLeft') storyPrev();
+}
+function storyPrev() { if (_svIdx > 0) { _svIdx--; renderStorySlide(); } }
+function storyNext() {
+  if (_svIdx < state.stories.length - 1) { _svIdx++; renderStorySlide(); }
+  else closeStoryViewer();
+}
+function closeStoryViewer() {
+  const el = $('#story-viewer');
+  if (el) el.remove();
+  document.body.classList.remove('sv-lock');
+  document.removeEventListener('keydown', storyKey);
+}
+function renderStorySlide() {
+  const el = $('#story-viewer');
+  const st = state.stories[_svIdx];
+  if (!el || !st) return closeStoryViewer();
+  el.innerHTML = `
+    <div class="sv-top">${state.stories.map((_, k) =>
+      `<span class="sv-bar${k === _svIdx ? ' is-on' : ''}"><b${k < _svIdx ? ' style="width:100%"' : ''}></b></span>`).join('')}</div>
+    <div class="sv-head"><span class="sv-chip">${_svIdx + 1} из ${state.stories.length}</span>
+      <button class="sv-close" aria-label="Закрыть">&times;</button></div>
+    <div class="sv-body">
+      ${st.image ? `<img class="sv-img" src="${esc(st.image)}" alt="">` : ''}
+      <div class="sv-card">
+        <span class="sv-badge sv-badge--${esc(st.badge_type || 'new')}"><i class="fa-solid ${esc(st.icon || 'fa-bolt')}"></i> ${esc(st.badge_text || '')}</span>
+        <h3>${esc(st.title || '')}</h3>
+        ${st.meta ? `<p class="sv-meta">${esc(st.meta)}</p>` : ''}
+        ${st.event_slug
+          ? '<button type="button" class="pl-btn sv-cta" id="sv-open">Открыть концерт</button>'
+          : `<a class="pl-btn sv-cta" href="${esc(st.url || '#')}" target="_blank" rel="noopener">Подробнее</a>`}
+      </div>
+      <button class="sv-zone sv-zone--l" aria-label="Предыдущая"></button>
+      <button class="sv-zone sv-zone--r" aria-label="Следующая"></button>
+    </div>`;
+  const bar = el.querySelector('.sv-bar.is-on b');
+  if (bar) bar.addEventListener('animationend', storyNext);
+  el.querySelector('#sv-open')?.addEventListener('click', () => {
+    const slug = st.event_slug;
+    closeStoryViewer();
+    if (slug) openDetail(slug);
+  });
+}
 
 /* ---------- админка ---------- */
 
@@ -653,8 +753,27 @@ function showAdminState() {
 async function renderAdmin() {
   await checkManager();
   showAdminState();
-  if (state.isManager) loadAdminEvents();
+  if (state.isManager) { syncShortNameField(); loadAdminEvents(); }
 }
+/* Исполнителям/лейблам краткое название даёт сам менеджер (у площадки
+   своё поле в карточке). Сохраняется на сущности — для всех посетителей. */
+function syncShortNameField() {
+  const wrap = $('#short-name-wrap'), inp = $('#input-short-name');
+  if (!wrap || !inp) return;
+  const isPlace = entityType() === 'place';
+  wrap.style.display = isPlace ? 'none' : '';
+  if (!isPlace) inp.value = (state.venue && state.venue.short_name) || '';
+}
+$('#input-short-name')?.addEventListener('change', async () => {
+  const v = $('#input-short-name').value.trim();
+  const resp = await api(`/app/${ENTITY_SLUG}/manage/entity/`, {
+    method: 'PATCH', body: { short_name: v },
+  });
+  if (resp.ok && resp.data) {
+    state.venue = resp.data; applyVenueTitle();
+    toast('Краткое название сохранено');
+  } else toast('Не удалось сохранить название');
+});
 
 function entityType(){ return (state.venue && state.venue.type) || 'place'; }
 
@@ -765,7 +884,7 @@ async function deleteEvent(id) {
   if (resp.ok) {
     toast(resp.data?.unpublished ? 'Скрыт с публикации' : 'Концерт удалён');
     clearDataCache();
-    await Promise.all([loadAdminEvents(), loadAfisha(), loadVenue()]);
+    await Promise.all([loadAdminEvents(), loadAfisha(), loadVenue(), loadStories()]);
   } else {
     toast('Ошибка удаления');
   }
@@ -806,30 +925,12 @@ async function ensurePlaces(citySlug) {
   return list;
 }
 
-// «Заполнить из источника»: бэкенд (homepage/vk_source.py) тянет пост
-// или встречу VK и возвращает поля формы; пустое не перезаписываем,
-// описание доезжает с VK-разметкой [club1|..] — сайт отрендерит её сам.
-async function parseSourceIntoForm() {
-  const input = $('#event-form [name="source_url"]');
-  const btn = $('#btn-parse-source');
-  const note = $('#parse-note');
-  const url = (input?.value || '').trim();
-  if (!url) { input?.focus(); return; }
-  btn.disabled = true;
-  btn.textContent = 'Разбираем…';
-  const resp = await api(`/app/${ENTITY_SLUG}/manage/parse/`,
-    { method: 'POST', body: { url } });
-  btn.disabled = false;
-  btn.textContent = 'Заполнить из источника';
-  if (!resp.ok) {
-    note.style.display = '';
-    note.textContent = (resp.data && (resp.data.detail || resp.data.error))
-      || 'Не удалось разобрать ссылку — заполните поля сами.';
-    return;
-  }
-  const d = resp.data || {};
-  note.style.display = '';
-  note.textContent = 'Подставлено из источника — проверьте поля.';
+// Автозаполнение из источника: бэкенд (homepage/vk_source.py) тянет пост
+// или встречу VK, как только менеджер ввёл ссылку (debounce + загрузка
+// pills). Пустые поля заполняем, заполненные не трогаем; описание
+// доезжает с VK-разметкой [club1|..] — сайт отрендерит её сам.
+let _parseTimer = null, _parseLast = '';
+function fillParsedSource(d) {
   const set = (name, val) => {
     if (val === null || val === undefined || val === '') return;
     const el = document.querySelector(`#event-form [name="${name}"]`);
@@ -844,6 +945,40 @@ async function parseSourceIntoForm() {
   set('image', d.image);
   set('tickets', d.tickets);
   set('link', d.source);
+}
+function autoParseSource(url) {
+  const input = $('#event-form [name="source_url"]');
+  const note = $('#parse-note');
+  if (!input || input.value.trim() !== url) return;
+  PillsLoader.show();
+  api(`/app/${ENTITY_SLUG}/manage/parse/`, { method: 'POST', body: { url } })
+    .then(resp => {
+      PillsLoader.hide();
+      if (!input.isConnected || input.value.trim() !== url) return;
+      if (note) {
+        note.style.display = '';
+        note.textContent = resp.ok ? 'Подставлено из источника — проверьте поля.'
+          : ((resp.data && (resp.data.detail || resp.data.error))
+            || 'Не удалось разобрать ссылку — заполните поля сами.');
+      }
+      if (!resp.ok) { _parseLast = ''; return; }
+      fillParsedSource(resp.data || {});
+    })
+    .catch(() => { PillsLoader.hide(); _parseLast = ''; });
+}
+function wireSourceAutoParse() {
+  const input = $('#event-form [name="source_url"]');
+  if (!input) return;
+  _parseLast = '';
+  input.addEventListener('input', () => {
+    clearTimeout(_parseTimer);
+    const url = input.value.trim();
+    if (!url || url === _parseLast) return;
+    _parseTimer = setTimeout(() => {
+      _parseLast = url;
+      autoParseSource(url);
+    }, 600);
+  });
 }
 
 // Форма концерта — отдельная страница (#view-eventform), как просили.
@@ -885,8 +1020,7 @@ async function openEventForm(id) {
   $('#event-form-page').innerHTML = `
     <h2 class="section-title"><span>${c ? 'Редактировать концерт' : 'Новый концерт'}</span></h2>
     <form id="event-form" class="venue-form">
-      <label>Ссылка на источник (пост/встреча VK)<input type="url" name="source_url" placeholder="https://vk.com/wall-29932250_1524" autocomplete="off"></label>
-      <button type="button" class="pl-btn pl-btn--ghost" id="btn-parse-source">Заполнить из источника</button>
+      <label>Ссылка на источник (пост/встреча VK)<input type="text" name="source_url" placeholder="https://vk.com/wall-29932250_1524" autocomplete="off" inputmode="url"></label>
       <p class="venue-hint" id="parse-note" style="display:none"></p>
       <label>Название<input type="text" name="title" required maxlength="100" value="${esc(c?.title || '')}"></label>
       <div class="venue-form-row">
@@ -911,7 +1045,7 @@ async function openEventForm(id) {
     </form>`;
   showTab('eventform');
   $('#event-form').addEventListener('submit', ev => submitEventForm(ev, c?.id || null));
-  $('#btn-parse-source')?.addEventListener('click', parseSourceIntoForm);
+  wireSourceAutoParse();
   if (vtype !== 'place') {
     const sel = $('#event-place');
     const citySel = document.querySelector('#event-form [name="city"]');
@@ -973,7 +1107,7 @@ async function submitEventForm(ev, id) {
   showTab('login');
   toast(id ? 'Сохранено' : 'Концерт создан');
   clearDataCache();
-  await Promise.all([loadAdminEvents(), loadAfisha(), loadVenue()]);
+  await Promise.all([loadAdminEvents(), loadAfisha(), loadVenue(), loadStories()]);
 }
 
 /* --- форма площадки --- */
@@ -1080,43 +1214,94 @@ async function adminLogout() {
 $('#btn-admin-logout')?.addEventListener('click', adminLogout);
 $('#btn-admin-logout2')?.addEventListener('click', adminLogout);
 
-$('#admin-login-form')?.addEventListener('submit', async ev => {
-  ev.preventDefault();
-  const f = new FormData(ev.target);
+/* Вход в управление — только через ВКонтакте: имени/пароля не просим.
+   Права назначает админ витрины (vk_admins в админке permlive): сервер
+   проверяет vk_token из VK Bridge через users.get (подделать нельзя) и
+   сверяет id с vk_admins. Снаружи ВК — OAuth через сайт: возврат на
+   приложение с ?oauth_code= (см. consumeOauthCode). */
+const DEVICE_KEY = 'zhivoe_device_id';
+function deviceId() {
+  let d = '';
+  try { d = localStorage.getItem(DEVICE_KEY) || ''; } catch (e) {}
+  if (!d) {
+    d = (crypto.randomUUID ? crypto.randomUUID()
+      : Date.now() + '-' + Math.random().toString(36).slice(2));
+    try { localStorage.setItem(DEVICE_KEY, d); } catch (e) {}
+  }
+  return d;
+}
+
+async function vkLogin() {
   const errEl = $('#admin-login-error');
-  PillsLoader.show();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), API_TIMEOUT);
-  let resp;
-  try {
-    resp = await fetch(API + '/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({ username: f.get('username'), password: f.get('password') }),
-      signal: ctrl.signal,
-    });
-  } catch (e) {
-    clearTimeout(timer);
+  const fail = msg => {
     PillsLoader.hide();
-    errEl.textContent = 'Сервер не отвечает, попробуйте позже';
-    errEl.style.display = '';
+    if (errEl) { errEl.textContent = msg; errEl.style.display = ''; }
+  };
+  if (errEl) errEl.style.display = 'none';
+  let apiId = Number(_urlParams.get('vk_app_id')) || 0;
+  if (!apiId && state.vkParams && state.vkParams.vk_app_id) apiId = Number(state.vkParams.vk_app_id);
+  if (!apiId && bridge) {
+    try {
+      const lp = await bridge.send('VKWebAppGetLaunchParams');
+      apiId = Number(lp && lp.vk_app_id) || 0;
+    } catch (e) {}
+  }
+  if (bridge && apiId) {
+    PillsLoader.show();
+    let vkToken = '';
+    try {
+      const auth = await bridge.send('VKWebAppGetAuthToken', { apiId, scope: '' });
+      vkToken = (auth && auth.access_token) || '';
+    } catch (e) { return fail('Не удалось получить разрешение ВКонтакте'); }
+    if (!vkToken) return fail('ВКонтакте не выдал токен, попробуйте ещё раз');
+    const resp = await api(`/app/${ENTITY_SLUG}/vk_login/`, {
+      method: 'POST', body: { vk_token: vkToken },
+    });
+    PillsLoader.hide();
+    if (!resp.ok || !(resp.data && resp.data.token)) {
+      const code = resp.data && (resp.data.error || resp.data.detail);
+      return fail(code === 'not_manager'
+        ? 'Этот аккаунт ВКонтакте не назначен администратором витрины.'
+        : 'Не удалось войти через ВКонтакте, попробуйте позже.');
+    }
+    state.token = resp.data.token;
+    state.username = resp.data.username || 'ВКонтакте';
+    try {
+      localStorage.setItem(TOKEN_KEY, state.token);
+      localStorage.setItem(USERNAME_KEY, state.username);
+    } catch (e) {}
+    await renderAdmin();
     return;
   }
-  clearTimeout(timer);
-  PillsLoader.hide();
-  const data = await resp.json().catch(() => null);
-  if (!resp.ok || !data?.token) {
-    errEl.textContent = 'Неверный логин или пароль';
-    errEl.style.display = '';
-    return;
-  }
-  state.token = data.token;
-  state.username = data.username || f.get('username');
-  localStorage.setItem(TOKEN_KEY, state.token);
-  localStorage.setItem(USERNAME_KEY, state.username);
-  errEl.style.display = 'none';
-  await renderAdmin();
-});
+  // Не внутри ВК (браузер): логин ВК через сайт, обратно — с кодом.
+  location.href = API + '/auth/app_oauth/start?device_id=' + encodeURIComponent(deviceId());
+}
+$('#btn-vk-login')?.addEventListener('click', vkLogin);
+
+/* Возврат с сайта после OAuth: ?oauth_code= меняем на DRF-токен. */
+async function consumeOauthCode() {
+  const code = _urlParams.get('oauth_code');
+  if (!code) return;
+  try {
+    _urlParams.delete('oauth_code');
+    history.replaceState({}, '', location.pathname +
+      (location.search ? '?' + _urlParams.toString() : '') + location.hash);
+  } catch (e) {}
+  try {
+    const resp = await fetch(API + '/auth/oauth/exchange', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ code, device_id: deviceId() }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (resp.ok && data && data.token) {
+      state.token = data.token;
+      state.username = data.username || 'ВКонтакте';
+      localStorage.setItem(TOKEN_KEY, state.token);
+      localStorage.setItem(USERNAME_KEY, state.username);
+    }
+  } catch (e) {}
+}
 
 /* ================================================================
    Детальная страница концерта — порт из vkminiapp_new/app.js
@@ -2197,6 +2382,8 @@ function showEntityError(status) {
   wireDetailNav();
   // Ник из кэша — сразу, не дожидаясь checkManager (он может висеть).
   updateHeaderAuth();
+  // Вход через сайт (OAuth): ?oauth_code= меняем на токен до проверок прав.
+  await consumeOauthCode();
   // Дефолт из публики запуска (пока не выбрано вручную через ?entity=).
   await applyGroupDefault();
   // Пикер сущности: первый запуск без выбора или принудительно ?choose=1.
@@ -2213,6 +2400,7 @@ function showEntityError(status) {
     return;
   }
   await loadAfisha();
+  loadStories();
   // VK-инициализацию не ждём: вне клиента VK bridge.send может висеть,
   // и тогда checkManager ниже никогда не выполнится.
   initVkAccount();
