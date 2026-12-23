@@ -15,6 +15,8 @@ try { bridge && bridge.send('VKWebAppSetViewSettings', { status_bar_style: 'ligh
 const API = new URLSearchParams(location.search).get('api') || 'https://permlive.ru/api/v1';
 // Деталка/офферы — легаси site API (как в vkminiapp_new), не v1.
 const API_BASE = API.replace(/\/api\/v1\/?$/, '');
+// stories.js (порт модуля сайта) читает origin API из window.API_BASE.
+window.API_BASE = API_BASE;
 const TICKET_CLICK_SOURCE = 'vkapp';
 // Сущность приложения: ?entity=<slug> (или #entity= в дипломке ВК) >
 // публика запуска (by_group) > localStorage. Дефолтной сущности нет —
@@ -599,93 +601,168 @@ $$('[data-name-mode]').forEach(b =>
 
 /* ---------- сторисы витрины ---------- */
 
+/* Сторис витрины — как на сайте: тайлы-карточки с подписью поверх
+   картинки и полноценный просмотрщик (assets/js/stories.js — порт
+   сайта; тайминги, свайпы, коллажи и учёта просмотров — те же). */
 async function loadStories() {
   const resp = await api(`/app/${ENTITY_SLUG}/stories/`);
   state.stories = (resp.ok && resp.data && resp.data.stories) || [];
   renderStoriesRow();
 }
-function renderStoriesRow() {
-  const wrap = $('#stories-wrap'), row = $('#stories-row');
-  if (!row) return;
-  if (!state.stories.length) {
-    wrap.style.display = 'none'; row.innerHTML = ''; return;
+function storyTileMedia(st) {
+  // Коллаж из нескольких картинок, как у сайта (до 4 + счётчик «+N»).
+  const imgs = (st.images || []).filter(Boolean).slice(0, 4);
+  if (imgs.length > 1) {
+    return '<span class="feed-story__collage">' + imgs.map(u =>
+      `<img src="${esc(u)}" alt="" class="feed-story__collage-img" loading="lazy" decoding="async">`).join('') +
+      ((st.images || []).length > 4 ? `<span class="feed-story__collage-more">+${(st.images || []).length - 4}</span>` : '') +
+      '</span>';
   }
+  const cover = st.image || imgs[0] || '';
+  return cover
+    ? `<img src="${esc(cover)}" alt="" class="feed-story__img" loading="lazy" decoding="async">`
+    : '';
+}
+function renderStoriesRow() {
+  const mount = $('#stories-mount'), wrap = $('#stories-wrap');
+  if (!mount || !wrap) return;
+  const sts = state.stories || [];
+  if (!sts.length) { wrap.style.display = 'none'; mount.innerHTML = ''; return; }
   wrap.style.display = '';
-  row.innerHTML = state.stories.map((st, i) => `
-    <button type="button" class="pl-story" data-story="${i}" aria-label="${esc(st.badge_text || 'История')}">
-      <span class="pl-story__ring pl-story__ring--${esc(st.badge_type || 'new')}">
-        ${st.image ? `<img class="pl-story__img" src="${esc(st.image)}" alt="" loading="lazy">`
-                   : '<span class="pl-story__img"></span>'}
-        <i class="fa-solid ${esc(st.icon || 'fa-bolt')} pl-story__icon"></i>
-      </span>
-      <span class="pl-story__label">${esc(st.badge_text || '')}</span>
-    </button>`).join('');
-  row.querySelectorAll('[data-story]').forEach(b =>
-    b.addEventListener('click', () => openStoryViewer(+b.dataset.story)));
+  mount.innerHTML =
+    '<div class="horizontal-slider feed-stories">' +
+      '<div class="horizontal-slider-row feed-stories-row">' +
+      sts.map((st, i) => `
+        <a href="#/event/${encodeURIComponent(st.event_slug || '')}/" class="feed-story" data-story-index="${i}" data-story-key="${esc(st.story_key || '')}" style="--story-bg: ${esc(st.bg_color || '#f0f0f0')};">
+          ${storyTileMedia(st)}
+          <span class="feed-story__shade"></span>
+          <span class="feed-story__badge feed-story__badge--${esc(st.badge_type || 'added')}"><i class="fa-solid ${esc(st.icon || 'fa-plus')}"></i></span>
+          <span class="feed-story__text">${esc(st.title || st.badge_text || '')}</span>
+        </a>`).join('') +
+      '</div>' +
+    '</div>' +
+    // JSON для модуля-просмотрщика (тот же формат, что на сайте).
+    '<script id="feed-stories-data" type="application/json">' +
+      JSON.stringify(sts).replace(/<\//g, '<\\/') + '</scr' + 'ipt>';
+  // Просмотрщик перечитывает JSON из DOM (event из feed-stories.js).
+  document.dispatchEvent(new Event('permlive:page-loaded'));
 }
 
-let _svIdx = 0;
-function openStoryViewer(i) {
-  if (!state.stories.length) return;
-  closeStoryViewer();
-  const el = document.createElement('div');
-  el.className = 'story-viewer'; el.id = 'story-viewer';
-  document.body.appendChild(el);
-  document.body.classList.add('sv-lock');
-  _svIdx = i;
-  renderStorySlide();
-  el.addEventListener('click', ev => {
-    const z = ev.target.closest('.sv-zone');
-    if (z) { z.classList.contains('sv-zone--l') ? storyPrev() : storyNext(); return; }
-    if (ev.target.closest('.sv-close')) closeStoryViewer();
+/* Интеграция с сайтом: stories.js дёргает эти хуки.
+   permTrackView — просмотр концерта (общий Concert.views_total);
+   PL_STORIES_NAV — тап в центр сторис: концерты открываем внутри
+   приложения, релизы — во внешнем браузере. */
+window.PL_STORIES_APP = true;
+window.PL_STORIES_NAV = function (st) {
+  if (st && st.event_slug) openDetail(st.event_slug);
+  else if (st && st.url) window.open(st.url, '_blank');
+};
+window.permTrackView = function (concertId) {
+  try {
+    const origin = API_BASE.replace(/\/api\/v1.*$/, '');
+    const vk = (typeof window.PlViewerKey === 'function') ? window.PlViewerKey() : deviceId().replace(/-/g, '');
+    fetch(origin + '/api/concert-view/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'omit',
+      body: JSON.stringify({ concert_id: concertId, viewer_key: vk })
+    }).catch(() => {});
+  } catch (e) { /* счётчик не критичен */ }
+};
+
+let bandSel = [];          // [{id,name}]; id=0 — новая группа (по имени)
+
+// Заведение: ввод части названия -> список заведений города, выбор — slug.
+async function wirePlaceCombo(c) {
+  const inp = $('#event-place'), list = $('#place-list');
+  if (!inp) return;
+  const cityEl = document.querySelector('#event-form [name="city"]');
+  let items = [];
+  const paint = () => {
+    const q = (inp.value || '').trim().toLowerCase();
+    const hits = q ? items.filter(p => (p.name || '').toLowerCase().includes(q)) : items;
+    list.innerHTML = hits.slice(0, 30).map(p =>
+      `<div class="cb-item" data-slug="${esc(p.slug)}" data-name="${esc(p.name)}">${esc(p.name)}</div>`
+    ).join('') || `<div class="cb-empty">${items.length ? 'не найдено' : 'в этом городе нет заведений'}</div>`;
+    list.classList.add('is-open');
+  };
+  const load = async () => {
+    items = await ensurePlaces(cityEl ? cityEl.value : '');
+    // редактируемый концерт: показать название площадки из её slug
+    const keep = c && c.place_slug;
+    if (keep && !inp.dataset.value) {
+      const p = items.find(x => x.slug === keep);
+      if (p) { inp.value = p.name; inp.dataset.value = keep; }
+    }
+    inp.dataset.ready = '1';
+  };
+  inp.addEventListener('focus', () => paint());
+  inp.addEventListener('input', () => { inp.dataset.value = ''; paint(); });
+  list.addEventListener('mousedown', e => {
+    const it = e.target.closest('.cb-item');
+    if (!it) return;
+    e.preventDefault();
+    inp.value = it.dataset.name;
+    inp.dataset.value = it.dataset.slug;
+    list.classList.remove('is-open');
   });
-  document.addEventListener('keydown', storyKey);
-}
-function storyKey(ev) {
-  if (ev.key === 'Escape') closeStoryViewer();
-  else if (ev.key === 'ArrowRight') storyNext();
-  else if (ev.key === 'ArrowLeft') storyPrev();
-}
-function storyPrev() { if (_svIdx > 0) { _svIdx--; renderStorySlide(); } }
-function storyNext() {
-  if (_svIdx < state.stories.length - 1) { _svIdx++; renderStorySlide(); }
-  else closeStoryViewer();
-}
-function closeStoryViewer() {
-  const el = $('#story-viewer');
-  if (el) el.remove();
-  document.body.classList.remove('sv-lock');
-  document.removeEventListener('keydown', storyKey);
-}
-function renderStorySlide() {
-  const el = $('#story-viewer');
-  const st = state.stories[_svIdx];
-  if (!el || !st) return closeStoryViewer();
-  el.innerHTML = `
-    <div class="sv-top">${state.stories.map((_, k) =>
-      `<span class="sv-bar${k === _svIdx ? ' is-on' : ''}"><b${k < _svIdx ? ' style="width:100%"' : ''}></b></span>`).join('')}</div>
-    <div class="sv-head"><span class="sv-chip">${_svIdx + 1} из ${state.stories.length}</span>
-      <button class="sv-close" aria-label="Закрыть">&times;</button></div>
-    <div class="sv-body">
-      ${st.image ? `<img class="sv-img" src="${esc(st.image)}" alt="">` : ''}
-      <div class="sv-card">
-        <span class="sv-badge sv-badge--${esc(st.badge_type || 'new')}"><i class="fa-solid ${esc(st.icon || 'fa-bolt')}"></i> ${esc(st.badge_text || '')}</span>
-        <h3>${esc(st.title || '')}</h3>
-        ${st.meta ? `<p class="sv-meta">${esc(st.meta)}</p>` : ''}
-        ${st.event_slug
-          ? '<button type="button" class="pl-btn sv-cta" id="sv-open">Открыть концерт</button>'
-          : `<a class="pl-btn sv-cta" href="${esc(st.url || '#')}" target="_blank" rel="noopener">Подробнее</a>`}
-      </div>
-      <button class="sv-zone sv-zone--l" aria-label="Предыдущая"></button>
-      <button class="sv-zone sv-zone--r" aria-label="Следующая"></button>
-    </div>`;
-  const bar = el.querySelector('.sv-bar.is-on b');
-  if (bar) bar.addEventListener('animationend', storyNext);
-  el.querySelector('#sv-open')?.addEventListener('click', () => {
-    const slug = st.event_slug;
-    closeStoryViewer();
-    if (slug) openDetail(slug);
+  inp.addEventListener('blur', () => setTimeout(() => list.classList.remove('is-open'), 120));
+  if (cityEl) cityEl.addEventListener('change', () => {
+    inp.dataset.value = ''; inp.value = '';   // город сменили — площадка неактуальна
+    load();
   });
+  load();
+}
+
+// Исполнители: поиск по ВСЕМУ каталогу групп (/manage/bands/) + чипсы
+// выбранных + возможность ввести новую группу (band_names на сервере).
+function wireBandCombo(c) {
+  const inp = $('#event-band-input'), list = $('#band-list'), chips = $('#band-chips');
+  if (!inp) return;
+  const names = (c && c.band_names) || [];
+  bandSel = ((c && c.band_ids) || []).map((id, i) => ({ id, name: names[i] || '' }))
+    .filter(b => b.name);
+  const render = () => {
+    chips.innerHTML = bandSel.map((b, i) =>
+      `<span class="chip">${esc(b.name)}${b.id === 0 ? ' <small>(новая)</small>' : ''}` +
+      `<button type="button" data-chip="${i}" aria-label="Убрать">×</button></span>`).join('');
+  };
+  render();
+  chips.addEventListener('click', e => {
+    const btn = e.target.closest('[data-chip]');
+    if (!btn) return;
+    bandSel.splice(+btn.dataset.chip, 1);
+    render();
+  });
+  const paint = async () => {
+    const q = (inp.value || '').trim();
+    if (!q) { list.classList.remove('is-open'); return; }
+    const resp = await api(`/app/${ENTITY_SLUG}/manage/bands/?q=${encodeURIComponent(q)}`);
+    const hits = (resp.ok && resp.data && resp.data.results) || [];
+    const have = new Set(bandSel.map(b => b.id));
+    list.innerHTML = hits.filter(h => !have.has(h.id)).map(h =>
+      `<div class="cb-item" data-id="${h.id}" data-name="${esc(h.name)}">${esc(h.name)}</div>`
+    ).join('') || `<div class="cb-empty">в каталоге не найдено — Enter добавит новую</div>`;
+    list.classList.add('is-open');
+  };
+  let t = null;
+  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(paint, 250); });
+  list.addEventListener('mousedown', e => {
+    const it = e.target.closest('.cb-item');
+    if (!it) return;
+    e.preventDefault();
+    bandSel.push({ id: +it.dataset.id, name: it.dataset.name });
+    inp.value = ''; render(); list.classList.remove('is-open');
+  });
+  inp.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const name = (inp.value || '').trim();
+    if (!name || bandSel.some(b => b.name.toLowerCase() === name.toLowerCase())) return;
+    bandSel.push({ id: 0, name });
+    inp.value = ''; render(); list.classList.remove('is-open');
+  });
+  inp.addEventListener('blur', () => setTimeout(() => list.classList.remove('is-open'), 120));
 }
 
 /* ---------- админка ---------- */
@@ -929,12 +1006,18 @@ async function ensurePlaces(citySlug) {
 // или встречу VK, как только менеджер ввёл ссылку (debounce + загрузка
 // pills). Пустые поля заполняем, заполненные не трогаем; описание
 // доезжает с VK-разметкой [club1|..] — сайт отрендерит её сам.
-let _parseTimer = null, _parseLast = '';
+let _parseTimer = null, _parseLast = '', _parsedVals = {};
 function fillParsedSource(d) {
   const set = (name, val) => {
     if (val === null || val === undefined || val === '') return;
     const el = document.querySelector(`#event-form [name="${name}"]`);
-    if (el && !el.value) el.value = val;
+    if (!el) return;
+    // Заполняем пустое; вставили ДРУГУЮ ссылку — перезаполняем и то,
+    // что подставил предыдущий парсинг (ручные правки остаются как есть).
+    if (!el.value || (name in _parsedVals && el.value === _parsedVals[name])) {
+      el.value = val;
+      _parsedVals[name] = val;
+    }
   };
   set('title', d.title);
   set('date', d.date);
@@ -944,7 +1027,6 @@ function fillParsedSource(d) {
   set('description', d.description);
   set('image', d.image);
   set('tickets', d.tickets);
-  set('link', d.source);
 }
 function autoParseSource(url) {
   const input = $('#event-form [name="source_url"]');
@@ -970,6 +1052,7 @@ function wireSourceAutoParse() {
   const input = $('#event-form [name="source_url"]');
   if (!input) return;
   _parseLast = '';
+  _parsedVals = {};
   input.addEventListener('input', () => {
     clearTimeout(_parseTimer);
     const url = input.value.trim();
@@ -1001,22 +1084,20 @@ async function openEventForm(id) {
   // из сущности. Список подгружается по выбранному городу.
   let placeField = '';
   if (vtype !== 'place') {
-    placeField = '<label>Заведение<select name="place" id="event-place">' +
-      '<option value="">— не указано —</option></select></label>';
+    placeField = '<label class="cb">Заведение' +
+      '<input type="text" name="place" id="event-place" class="cb-input" ' +
+      'placeholder="Начните вводить название" autocomplete="off">' +
+      '<div class="cb-list" id="place-list"></div></label>';
   }
   // Концерт лейбла виден в афише, только если у него есть исполнитель
   // из лейбла — даём выбрать группы (state.venue.bands из info-payload).
-  let bandField = '';
-  if (vtype === 'label') {
-    const bands = (state.venue && state.venue.bands) || [];
-    if (bands.length) {
-      const sel = new Set(c?.band_ids || []);
-      bandField = `<fieldset class="venue-form-fieldset"><legend>Исполнители</legend>` +
-        bands.map(b =>
-          `<label class="venue-form-check"><input type="checkbox" name="band_id" value="${b.id}" ${sel.has(b.id) ? 'checked' : ''}> ${esc(b.name)}</label>`
-        ).join('') + `</fieldset>`;
-    }
-  }
+  const bandField = `<fieldset class="venue-form-fieldset"><legend>Исполнители</legend>
+    <div class="cb"><input type="text" id="event-band-input" class="cb-input"
+      placeholder="Начните вводить название — можно добавить новую группу" autocomplete="off">
+      <div class="cb-list" id="band-list"></div></div>
+    <div class="chips" id="band-chips"></div>
+    <p class="venue-hint">Выберите группу из списка или введите новое название — оно создастся при сохранении.</p>
+  </fieldset>`;
   $('#event-form-page').innerHTML = `
     <h2 class="section-title"><span>${c ? 'Редактировать концерт' : 'Новый концерт'}</span></h2>
     <form id="event-form" class="venue-form">
@@ -1037,7 +1118,6 @@ async function openEventForm(id) {
       <label>Описание<textarea name="description">${esc(c?.description || '')}</textarea></label>
       <label>Картинка (URL)<input type="text" name="image" value="${esc(c?.image_raw || '')}" placeholder="https://…"></label>
       <label>Ссылка на билеты<input type="text" name="tickets" value="${esc(c?.tickets_raw || '')}" placeholder="https://…"></label>
-      <label>Ссылка-источник<input type="text" name="link" value="${esc(c?.link || '')}" placeholder="https://…"></label>
       <label class="venue-form-check"><input type="checkbox" name="is_published" ${!c || c.is_published ? 'checked' : ''}> Опубликовано</label>
       <label class="venue-form-check"><input type="checkbox" name="is_cancelled" ${c?.is_cancelled ? 'checked' : ''}> Отменён</label>
       <p class="venue-form-error" id="event-form-error" style="display:none"></p>
@@ -1046,25 +1126,8 @@ async function openEventForm(id) {
   showTab('eventform');
   $('#event-form').addEventListener('submit', ev => submitEventForm(ev, c?.id || null));
   wireSourceAutoParse();
-  if (vtype !== 'place') {
-    const sel = $('#event-place');
-    const citySel = document.querySelector('#event-form [name="city"]');
-    const fillPlaces = async () => {
-      const keep = sel.dataset.keep || '';
-      const places = await ensurePlaces(citySel ? citySel.value : '');
-      sel.innerHTML = '<option value="">— не указано —</option>' +
-        places.map(p => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join('');
-      if (keep) sel.value = keep;
-      sel.dataset.ready = '1';
-    };
-    if (c && c.place_slug) sel.dataset.keep = c.place_slug;
-    sel.value = (c && c.place_slug) || '';
-    citySel?.addEventListener('change', () => {
-      sel.dataset.keep = ''; // город сменили — старая площадка неактуальна
-      fillPlaces();
-    });
-    fillPlaces();
-  }
+  if (vtype !== 'place') wirePlaceCombo(c);
+  wireBandCombo(c);
 }
 
 async function submitEventForm(ev, id) {
@@ -1079,7 +1142,6 @@ async function submitEventForm(ev, id) {
     description: f.get('description'),
     image: f.get('image'),
     tickets: f.get('tickets'),
-    link: f.get('link'),
     is_published: f.get('is_published') === 'on',
     is_cancelled: f.get('is_cancelled') === 'on',
   };
@@ -1087,13 +1149,12 @@ async function submitEventForm(ev, id) {
   if (vtype !== 'place') {
     body.city = f.get('city') || '';
     // Площадку шлём, только когда список заведений успел загрузиться:
-    // без этого пустой селект сбросил бы привязку у редактируемого.
+    // иначе несработавший комбобокс сбросил бы привязку у редактируемого.
     const sel = $('#event-place');
-    if (sel && sel.dataset.ready) body.place = f.get('place') || '';
+    if (sel && sel.dataset.ready) body.place = sel.dataset.value || '';
   }
-  if (vtype === 'label') {
-    body.band_ids = f.getAll('band_id').map(Number).filter(n => n > 0);
-  }
+  body.band_ids = bandSel.filter(b => b.id > 0).map(b => b.id);
+  body.band_names = bandSel.filter(b => b.id === 0).map(b => b.name);
   const resp = await api(
     `/app/${ENTITY_SLUG}/manage/events/${id ? id + '/' : ''}`,
     { method: id ? 'PATCH' : 'POST', body });
