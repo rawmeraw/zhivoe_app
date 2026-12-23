@@ -821,11 +821,12 @@ function vkCheckAdmin() {
   if (_vkCheck) return _vkCheck;
   _vkCheck = (async () => {
     try {
-      if (!state.vkParams || !state.vkParams.sign || !state.vkUserId) return false;
+      if (!state.vkUserId && !(state.vkParams && state.vkParams.vk_user_id)) return false;
       // noauth: протухший токен из localStorage не должен ломать проверку.
       const resp = await api(`/app/${ENTITY_SLUG}/whoami/`, {
         method: 'POST', noauth: true,
-        body: { vk_user_id: state.vkUserId, vk_params: state.vkParams },
+        body: { vk_user_id: state.vkUserId || state.vkParams?.vk_user_id,
+                vk_params: state.vkParams || {} },
       });
       if (resp.ok && resp.data && resp.data.is_admin && resp.data.token) {
         state.isAdmin = true;
@@ -836,6 +837,27 @@ function vkCheckAdmin() {
           localStorage.setItem(TOKEN_KEY, state.token);
           localStorage.setItem(USERNAME_KEY, state.username);
         } catch (e) {}
+      } else if (resp.ok && resp.data && resp.data.candidate && resp.data.is_admin === false) {
+        // Секрета этого VK-приложения нет на сервере (или подпись
+        // не сошлась), но uid есть среди админов витрины: подтверждаем
+        // личность токеном VK Bridge — vk_login проверит его через users.get.
+        const vkToken = await vkAuthToken();
+        const login = vkToken ? await api(`/app/${ENTITY_SLUG}/vk_login/`, {
+          method: 'POST', noauth: true, body: { vk_token: vkToken },
+        }) : null;
+        if (login && login.ok && login.data && login.data.token) {
+          state.isAdmin = true;
+          state.isManager = true;
+          state.token = login.data.token;
+          state.username = login.data.username || 'Админ';
+          try {
+            localStorage.setItem(TOKEN_KEY, state.token);
+            localStorage.setItem(USERNAME_KEY, state.username);
+          } catch (e) {}
+        } else {
+          state.isAdmin = false;
+          state.isManager = false;
+        }
       } else {
         state.isAdmin = false;
         state.isManager = false;
@@ -1329,6 +1351,25 @@ function deviceId() {
   return d;
 }
 
+async function vkAuthToken() {
+  if (!bridge) return '';
+  let apiId = Number(_urlParams.get('vk_app_id')) || 0;
+  if (!apiId && state.vkParams && state.vkParams.vk_app_id) apiId = Number(state.vkParams.vk_app_id);
+  if (!apiId) {
+    try {
+      const lp = await bridge.send('VKWebAppGetLaunchParams');
+      apiId = Number(lp && lp.vk_app_id) || 0;
+    } catch (e) {}
+  }
+  if (!apiId) return '';
+  try {
+    const auth = await bridge.send('VKWebAppGetAuthToken', { apiId, scope: '' });
+    return (auth && auth.access_token) || '';
+  } catch (e) {
+    return '';
+  }
+}
+
 async function vkLogin() {
   const errEl = $('#admin-login-error');
   const fail = msg => {
@@ -1346,12 +1387,8 @@ async function vkLogin() {
   }
   if (bridge && apiId) {
     PillsLoader.show();
-    let vkToken = '';
-    try {
-      const auth = await bridge.send('VKWebAppGetAuthToken', { apiId, scope: '' });
-      vkToken = (auth && auth.access_token) || '';
-    } catch (e) { return fail('Не удалось получить разрешение ВКонтакте'); }
-    if (!vkToken) return fail('ВКонтакте не выдал токен, попробуйте ещё раз');
+    const vkToken = await vkAuthToken();
+    if (!vkToken) return fail('Не удалось получить разрешение ВКонтакте');
     const resp = await api(`/app/${ENTITY_SLUG}/vk_login/`, {
       method: 'POST', body: { vk_token: vkToken },
     });
