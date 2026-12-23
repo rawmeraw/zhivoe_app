@@ -83,12 +83,15 @@ assets/img/alley-avatar.jpg  # аватарка клуба из VK
 
 ## Деплой
 
-Эта папка — источник правды; репозиторий `dark-alley` на GitHub получает
-её содержимое В КОРЕНЬ (index.html → `https://<user>.github.io/dark-alley/`).
+Эта папка — источник правды; репозиторий `zhivoe_app` на GitHub получает
+её содержимое В КОРЕНЬ (index.html → `https://<user>.github.io/zhivoe_app/`;
+старый `dark-alley` больше не обновляем). Дефолтной сущности нет —
+витрина открывается по `?entity=<slug>` / `#entity=<slug>`, по публике
+запуска (by_group) или выбором в пикере.
 
 ```bash
-rsync -a --delete dark-alley/vkminiapp_dark_alley/ <клон репо dark-alley>/
-cd <клон репо dark-alley> && git add -A && git commit && git push
+rsync -a --delete dark-alley/vkminiapp_dark_alley/ <клон репо zhivoe_app>/
+cd <клон репо zhivoe_app> && git add -A && git commit && git push
 ```
 
 1. GitHub Pages: Settings → Pages → Deploy from branch `main`, `/ (root)`.

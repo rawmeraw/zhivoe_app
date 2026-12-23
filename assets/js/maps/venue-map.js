@@ -1,4 +1,4 @@
-/* Карта площадки для мини-приложения «Тёмная Аллея».
+/* Карта площадки для мини-приложения Permlive (афиша).
    Яндекс.Карты v3 через общий загрузчик map-core.js (PermLiveMaps).
    Меток несколько нет — все концерты в одном клубе, поэтому один пин
    заведения; список ближайших событий рисуется под картой в app.js. */
@@ -21,7 +21,7 @@
         btn.style.setProperty('--pin-scale', '1');
         btn.setAttribute('aria-label', venue.name || 'Площадка');
         // В пине — всегда краткое название, как просил владелец.
-        btn.innerHTML = '<span class="pl-map-pin__title">' + esc(venue.short_name || venue.name || 'Тёмная Аллея') + '</span>';
+        btn.innerHTML = '<span class="pl-map-pin__title">' + esc(venue.short_name || venue.name || 'Площадка') + '</span>';
         btn.addEventListener('click', function (e) {
             e.stopPropagation();
             var card = document.getElementById('venue-map-card');

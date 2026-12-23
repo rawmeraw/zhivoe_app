@@ -16,11 +16,13 @@ const API = new URLSearchParams(location.search).get('api') || 'https://permlive
 // Деталка/офферы — легаси site API (как в vkminiapp_new), не v1.
 const API_BASE = API.replace(/\/api\/v1\/?$/, '');
 const TICKET_CLICK_SOURCE = 'vkapp';
-// Сущность приложения: ?entity=<slug> > публика запуска (by_group) >
-// localStorage > 'dark_alley'.
-// 'dark_alley' — исторический дефолт (первой была Тёмная Аллея);
-// пикер сущностей показывается, пока выбор не сделан.
-const ENTITY_KEY = 'pl_app_entity';
+// Сущность приложения: ?entity=<slug> (или #entity= в дипломке ВК) >
+// публика запуска (by_group) > localStorage. Дефолтной сущности нет —
+// без любого из этих выборов показываем пикер.
+// Ключ назван заново (zhivoe_entity): домен github.io общий со старым
+// тёмноаллейским приложением, чтобы его сохранённый выбор не открывал
+// витрину «сам».
+const ENTITY_KEY = 'zhivoe_entity';
 const _urlParams = new URLSearchParams(location.search);
 // ВК-диплинки переносят хэш ссылки в iframe (vk.com/appXXXX#entity=slug),
 // в вебе привычнее ?entity=. Роуты приложения начинаются с '#/' — их не
@@ -31,7 +33,7 @@ const _hashParams = new URLSearchParams(
 const _urlEntity = (_urlParams.get('entity') || _hashParams.get('entity')
   || _urlParams.get('e') || _hashParams.get('e') || '').trim();
 if (_urlEntity) { try { localStorage.setItem(ENTITY_KEY, _urlEntity); } catch (e) {} }
-let ENTITY_SLUG = _urlEntity || (localStorage.getItem(ENTITY_KEY) || '') || 'dark_alley';
+let ENTITY_SLUG = _urlEntity || (localStorage.getItem(ENTITY_KEY) || '');
 let ENTITY_CHOSEN = !!(_urlEntity || localStorage.getItem(ENTITY_KEY));
 const VENUE_NAME = 'Афиша';
 const TOKEN_KEY = 'dark_alley_token';
@@ -541,7 +543,7 @@ async function loadVenue() {
     document.title = `${clean(resp.data.name) || VENUE_NAME} — афиша — VK Mini App`;
     applyVenueTitle();
     // Логотип сущности в шапке (у place может не быть avatar — тогда
-    // остаётся дефолтная картинка Тёмной Аллеи).
+    // остаётся иконка-афиша из шапки).
     if (resp.data.avatar) {
       const logo = $('.pl-logo__img');
       if (logo) { logo.src = resp.data.avatar; logo.alt = resp.data.name || ''; }
