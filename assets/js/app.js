@@ -813,9 +813,10 @@ function updateHeaderAuth() {
 }
 
 let _vkCheck = null;
-/* Проверка «я админ?» по launch-параметрам VK (vk_user_id + sign):
-   сервер проверяет подпись, админу (владелец сервиса или vk_admins
-   этой витрины) сразу выдаёт токен. Никакого входа не нужно. */
+/* Проверка «я админ?» по текущему VK-пользователю (vk_user_id из
+   launch-параметров): сервер сравнивает его с админами витрины
+   (суперюзер/staff сайта по привязанному VK, vk_admins, владелец) и
+   сразу выдаёт токен. Никакого входа/OAuth/кнопок нет. */
 function vkCheckAdmin() {
   if (state.isAdmin && state.token) return Promise.resolve(true);
   if (_vkCheck) return _vkCheck;
@@ -837,26 +838,6 @@ function vkCheckAdmin() {
           localStorage.setItem(TOKEN_KEY, state.token);
           localStorage.setItem(USERNAME_KEY, state.username);
         } catch (e) {}
-      } else if (resp.ok && resp.data && resp.data.candidate && resp.data.is_admin === false) {
-        // Секрета этого VK-приложения нет на сервере (или подпись
-        // не сошлась), но uid есть среди админов витрины. Токен VK Bridge
-        // привязан к IP пользователя и сервером не проверяется, поэтому
-        // кандидат уходит на вход через сайт (OAuth allauth): VK-аккаунт
-        // проверяется на сервере, обратно приложение возвращается с
-        // ?oauth_code= (consumeOauthCode в init → checkManager).
-        if (state.token) state.isAdmin = await checkManager();
-        if (!state.isAdmin) {
-          let tried = '';
-          try { tried = sessionStorage.getItem(OAUTH_TRIED_KEY) || ''; } catch (e) {}
-          if (!tried) {
-            try { sessionStorage.setItem(OAUTH_TRIED_KEY, '1'); } catch (e) {}
-            location.href = API + '/auth/app_oauth/start?device_id=' +
-              encodeURIComponent(deviceId());
-            return false;
-          }
-          state.isAdmin = false;
-          state.isManager = false;
-        }
       } else {
         state.isAdmin = false;
         state.isManager = false;
