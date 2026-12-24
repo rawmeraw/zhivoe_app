@@ -56,6 +56,7 @@ const state = {
   username: localStorage.getItem(USERNAME_KEY) || '',
   isManager: false,
   isAdmin: false,   // проверяется автоматически по VK-пользователю
+  isSuperuser: false, // суперюзер сайта — может удалять прошедшие концерты
   // деталка (порт из vkminiapp_new)
   todayISO: toISO(new Date()),
   detailSlug: null,
@@ -831,6 +832,7 @@ function vkCheckAdmin() {
       });
       if (resp.ok && resp.data && resp.data.is_admin && resp.data.token) {
         state.isAdmin = true;
+        state.isSuperuser = !!resp.data.is_superuser;
         state.isManager = true;
         state.token = resp.data.token;
         state.username = resp.data.username || 'Админ';
@@ -840,6 +842,7 @@ function vkCheckAdmin() {
         } catch (e) {}
       } else {
         state.isAdmin = false;
+        state.isSuperuser = false;
         state.isManager = false;
       }
       updateHeaderAuth();
@@ -910,8 +913,11 @@ let adminScrollBound = false;
 function adminEventRowHTML(c) {
   const slug = c.slug || '';
   const isPast = c.date && c.date < state.todayISO;
-  // Прошедшие — только просмотр: ни редактирования, ни удаления.
-  const hasBtns = !isPast;
+  // Прошедшие: редактировать нельзя, удалять — только суперюзеру.
+  // Предстоящие — как раньше: правка и удаление админу витрины.
+  const canEdit = !isPast;
+  const canDelete = !isPast || !!state.isSuperuser;
+  const hasBtns = canEdit || canDelete;
   // Неопубликованные публичная деталка не отдаёт — клик ведёт в форму.
   const unpublished = c.is_published === false;
   const openable = slug && !unpublished;
@@ -927,8 +933,8 @@ function adminEventRowHTML(c) {
         </div>
       </div>
       ${hasBtns ? `<div class="venue-admin-event__btns">
-        <button type="button" class="venue-icon-btn" data-edit="${c.id}" aria-label="Редактировать"><i class="fas fa-pen"></i></button>
-        <button type="button" class="venue-icon-btn venue-icon-btn--danger" data-del="${c.id}" aria-label="Удалить"><i class="fas fa-trash"></i></button>
+        ${canEdit ? `<button type="button" class="venue-icon-btn" data-edit="${c.id}" aria-label="Редактировать"><i class="fas fa-pen"></i></button>` : ''}
+        ${canDelete ? `<button type="button" class="venue-icon-btn venue-icon-btn--danger" data-del="${c.id}" aria-label="Удалить"><i class="fas fa-trash"></i></button>` : ''}
       </div>` : ''}
     </div>`;
 }
@@ -976,6 +982,9 @@ async function loadAdminEvents() {
   const box = $('#admin-events');
   const resp = await api(`/app/${ENTITY_SLUG}/manage/events/`);
   if (!resp.ok) { box.innerHTML = '<div class="venue-empty"><p>Не удалось загрузить список.</p></div>'; return; }
+  if (resp.data && typeof resp.data.is_superuser === 'boolean') {
+    state.isSuperuser = resp.data.is_superuser;
+  }
   const events = resp.data.results || [];
   formEvents = events;
   adminEventsAll = events;
@@ -1001,6 +1010,8 @@ async function deleteEvent(id) {
     toast(resp.data?.unpublished ? 'Скрыт с публикации' : 'Концерт удалён');
     clearDataCache();
     await Promise.all([loadAdminEvents(), loadAfisha(), loadVenue(), loadStories()]);
+  } else if (resp.data && resp.data.error === 'past_delete_forbidden') {
+    toast('Прошедшие концерты может удалять только суперюзер');
   } else {
     toast('Ошибка удаления');
   }
