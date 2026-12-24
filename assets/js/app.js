@@ -1340,7 +1340,7 @@ async function openEventForm(id) {
   $('#event-form-page').innerHTML = `
     <h2 class="section-title"><span>${c ? 'Редактировать концерт' : 'Новый концерт'}</span></h2>
     <form id="event-form" class="venue-form">
-      <label>Ссылка на источник (пост/встреча/сообщество VK)<input type="text" name="source_url" placeholder="https://vk.com/wall-29932250_1524" autocomplete="off" inputmode="url"></label>
+      <label>Источник VK: ссылка или имя страницы<input type="text" name="source_url" placeholder="https://vk.com/wall-29932250_1524, vk.ru/club123 или scarred_essence" autocomplete="off" inputmode="url"></label>
       <p class="venue-hint" id="parse-note" style="display:none"></p>
       <label>Название<input type="text" name="title" required maxlength="100" value="${esc(c?.title || '')}"></label>
       <div class="venue-form-row">
