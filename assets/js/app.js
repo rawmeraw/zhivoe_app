@@ -839,22 +839,21 @@ function vkCheckAdmin() {
         } catch (e) {}
       } else if (resp.ok && resp.data && resp.data.candidate && resp.data.is_admin === false) {
         // Секрета этого VK-приложения нет на сервере (или подпись
-        // не сошлась), но uid есть среди админов витрины: подтверждаем
-        // личность токеном VK Bridge — vk_login проверит его через users.get.
-        const vkToken = await vkAuthToken();
-        const login = vkToken ? await api(`/app/${ENTITY_SLUG}/vk_login/`, {
-          method: 'POST', noauth: true, body: { vk_token: vkToken },
-        }) : null;
-        if (login && login.ok && login.data && login.data.token) {
-          state.isAdmin = true;
-          state.isManager = true;
-          state.token = login.data.token;
-          state.username = login.data.username || 'Админ';
-          try {
-            localStorage.setItem(TOKEN_KEY, state.token);
-            localStorage.setItem(USERNAME_KEY, state.username);
-          } catch (e) {}
-        } else {
+        // не сошлась), но uid есть среди админов витрины. Токен VK Bridge
+        // привязан к IP пользователя и сервером не проверяется, поэтому
+        // кандидат уходит на вход через сайт (OAuth allauth): VK-аккаунт
+        // проверяется на сервере, обратно приложение возвращается с
+        // ?oauth_code= (consumeOauthCode в init → checkManager).
+        if (state.token) state.isAdmin = await checkManager();
+        if (!state.isAdmin) {
+          let tried = '';
+          try { tried = sessionStorage.getItem(OAUTH_TRIED_KEY) || ''; } catch (e) {}
+          if (!tried) {
+            try { sessionStorage.setItem(OAUTH_TRIED_KEY, '1'); } catch (e) {}
+            location.href = API + '/auth/app_oauth/start?device_id=' +
+              encodeURIComponent(deviceId());
+            return false;
+          }
           state.isAdmin = false;
           state.isManager = false;
         }
@@ -1340,6 +1339,7 @@ $('#btn-admin-logout2')?.addEventListener('click', adminLogout);
    сверяет id с vk_admins. Снаружи ВК — OAuth через сайт: возврат на
    приложение с ?oauth_code= (см. consumeOauthCode). */
 const DEVICE_KEY = 'zhivoe_device_id';
+const OAUTH_TRIED_KEY = 'pl_oauth_tried';
 function deviceId() {
   let d = '';
   try { d = localStorage.getItem(DEVICE_KEY) || ''; } catch (e) {}
@@ -2529,6 +2529,14 @@ function showEntityError(status) {
   if (!ENTITY_CHOSEN || _urlParams.get('choose')) {
     await showEntityPicker();
     if (!ENTITY_CHOSEN) return;
+  }
+  // Токен от сайта (OAuth) или сохранённый ранее: проверяем права.
+  if (state.token) {
+    state.isAdmin = await checkManager();
+    if (state.isAdmin) {
+      try { sessionStorage.removeItem(OAUTH_TRIED_KEY); } catch (e) {}
+    }
+    updateHeaderAuth();
   }
   const venueResp = await loadVenue();
   // Явный слаг, которого нет в базе (404) или который неоплачен/выключен
