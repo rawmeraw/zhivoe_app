@@ -724,7 +724,7 @@ async function wirePlaceCombo(c) {
   const paint = () => {
     const q = (inp.value || '').trim().toLowerCase();
     const hits = q ? items.filter(p => (p.name || '').toLowerCase().includes(q)) : items;
-    list.innerHTML = hits.slice(0, 30).map(p =>
+    list.innerHTML = hits.map(p =>
       `<div class="cb-item" data-slug="${esc(p.slug)}" data-name="${esc(p.name)}">${esc(p.name)}</div>`
     ).join('') || `<div class="cb-empty">${items.length ? 'не найдено' : 'в этом городе нет заведений'}</div>`;
     list.classList.add('is-open');
@@ -1078,16 +1078,25 @@ async function ensureCities() {
 }
 
 // Площадки по городу — селект «Заведение» в форме band/label.
+// В городе бывает больше 200 заведений (Москва — 1700+), а API отдаёт
+// максимум 200 за страницу — догружаем все страницы по has_more.
 const placesByCity = {};
 async function ensurePlaces(citySlug) {
   if (!citySlug) return [];
   if (placesByCity[citySlug]) return placesByCity[citySlug];
   let list = [];
   try {
-    const r = await fetch(API_BASE + '/api/v1/places?city=' +
-      encodeURIComponent(citySlug) + '&limit=200');
-    const data = r.ok ? await r.json() : {};
-    list = data.results || [];
+    let offset = 0;
+    for (let page = 0; page < 50; page++) {
+      const r = await fetch(API_BASE + '/api/v1/places?city=' +
+        encodeURIComponent(citySlug) + '&limit=200&offset=' + offset);
+      if (!r.ok) break;
+      const data = await r.json();
+      const chunk = data.results || [];
+      list = list.concat(chunk);
+      if (!data.has_more || !chunk.length) break;
+      offset += chunk.length;
+    }
   } catch (e) { /* без заведений селект останется пустым */ }
   placesByCity[citySlug] = list;
   return list;
