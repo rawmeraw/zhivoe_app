@@ -96,6 +96,10 @@ function fmtDate(iso) {
   const d = parseISO(iso); if (!d) return '';
   return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
+function fmtDayShort(iso) {
+  const d = parseISO(iso); if (!d) return '';
+  return `${d.getDate()} ${shortMonthRu(d)}`;
+}
 function fmtDateTime(iso, time) {
   const d = parseISO(iso); if (!d) return '';
   const t = time ? ` ${String(time).slice(0, 5)}` : '';
@@ -897,7 +901,7 @@ $('#input-short-name')?.addEventListener('change', async () => {
 function entityType(){ return (state.venue && state.venue.type) || 'place'; }
 
 function fmtAdminMeta(c) {
-  const parts = [fmtDate(c.date), c.time ? String(c.time).slice(0, 5) : '', fmtPrice(c)];
+  const parts = [fmtDayShort(c.date), c.time ? String(c.time).slice(0, 5) : '', fmtPrice(c)];
   // У band/label-витрин город не выводится из площадки — показываем явно.
   if (entityType() !== 'place' && c.city_name) parts.push(c.city_name);
   return parts.filter(Boolean).join(' · ');
@@ -1734,23 +1738,23 @@ function cardHTML(c, opts={}){
     }
   }
   const venue = esc(c.place_name||c.place?.name||'');
+  // Краткое название заведения: short_name (если задан), иначе name.
   // У не-площадочных сущностей (исполнитель/лейбл) концерты идут по
-  // разным площадкам и городам — показываем место и город в мета-строке.
+  // разным площадкам и городам — добавляем город; у площадки он один.
   const venueType = (state.venue && state.venue.type) || 'place';
-  const venueLine = venueType !== 'place'
-    ? [c.place_name || c.place?.name || '', c.city_name || ''].filter(Boolean).join(' · ')
-    : '';
+  const placeShort = c.place?.short_name || c.place?.name || c.place_name || '';
+  const venueLine = [placeShort,
+    venueType !== 'place' ? (c.city_name || '') : ''].filter(Boolean).join(' · ');
   const bg = c.bg_color || hashColor(c.slug||venue||String(c.id));
   const imgUrl = c.main_image ? optimizeMiniImage(c.main_image) : '';
   const img = imgUrl? `<img class="card-img" src="${esc(imgUrl)}" alt="${esc(c.title)}" loading="lazy" decoding="async">` : `<div class="card-img-placeholder"></div>`;
   const slug = c.slug || extractSlug(c.url||'');
   const href = slug ? `#/event/${esc(slug)}/` : '#';
   const dObj = parseISO(c.date);
-  // Клуб один — название площадки на карточке не нужно; дата с кратким
-  // днём недели: «пт, 23 декабря» (+ время, если есть).
+  // Краткая дата: «3 янв» (+ время, если есть).
   let dateText='';
   if(dObj && !isNaN(dObj)){
-    dateText = `${WD_SHORT[dObj.getDay()]}, ${dObj.getDate()} ${MONTHS[dObj.getMonth()]}`;
+    dateText = `${dObj.getDate()} ${shortMonthRu(dObj)}`;
     if(c.time) dateText += ' ' + String(c.time).slice(0,5);
   }
   const heart = state.hasAccount
@@ -1763,7 +1767,7 @@ function cardHTML(c, opts={}){
     <div class="card-img-wrapper">${img}${rank}${ratingBadge}${badges}${heart}${offerChips}${buyChip}</div>
     <div class="card-info">
       <h3 class="card-title">${esc(c.title)}</h3>
-      <div class="card-meta">${venueLine ? esc(venueLine) + ' — ' : ''}${esc(dateText)}${sessionMetaText(c)}${priceTag? ' · '+priceTag:''}</div>
+      <div class="card-meta">${esc(dateText)}${venueLine ? ' · ' + esc(venueLine) : ''}${sessionMetaText(c)}${priceTag? ' · '+priceTag:''}</div>
       <div class="card-footer"><div class="card-tags">${tagHtml}</div></div>
     </div>
   </a>`;
@@ -2246,19 +2250,17 @@ async function initVkAccount(){
     state.vkParams=vkParams;
     // Права проверяем сразу (без входа): админ увидит вкладку управления.
     vkCheckAdmin();
-    // vk_* + sign из launch-params обязательны: backend проверяет подпись.
-    let recQs='city=perm&vk_user_id='+encodeURIComponent(vkId);
-    if(vkParams && typeof vkParams==='object'){
-      for(const[k,v]of Object.entries(vkParams)){
-        if(v===undefined||v===null) continue;
-        recQs+='&'+encodeURIComponent(k)+'='+encodeURIComponent(v);
-      }
-    }
-    const rec=await fetchJSON(`${API_BASE}/api/vk/recommendations/?${recQs}`);
-    state.hasAccount=!!(rec && rec.has_user);
-    if(rec && Array.isArray(rec.liked_ids)){
+    // Текущий VK-пользователь → привязанный аккаунт сайта (SocialAccount):
+    // как в общем vkminiapp_new, но через эндпоинт витрины (секрета
+    // VK-приложения 54976423 на сервере нет, подпись параметров не сойдётся).
+    const rec=await api(`/app/${ENTITY_SLUG}/vk_account/`, {
+      method: 'POST', noauth: true, body: { vk_user_id: vkId },
+    });
+    const recData=(rec && rec.ok && rec.data) || {};
+    state.hasAccount=!!recData.has_user;
+    if(Array.isArray(recData.liked_ids)){
       state.likedIds={};
-      for(const lid of rec.liked_ids) state.likedIds[lid]=true;
+      for(const lid of recData.liked_ids) state.likedIds[lid]=true;
     }
     try{ document.body.classList.toggle('vk-no-account', !state.hasAccount); }catch(e){}
     // Сердечки на карточках дорисовываем только для привязанного аккаунта.
@@ -2314,10 +2316,10 @@ async function toggleLike(concertId, btn){
   if(!concertId || !state.vkUserId) return;
   if(btn){ btn.style.pointerEvents='none'; }
   try{
-    const r = await fetch(API_BASE+'/api/vk/like/', {
+    const r = await fetch(API+'/app/'+ENTITY_SLUG+'/like/', {
       method:'POST',
       headers:{'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest'},
-      body: JSON.stringify({vk_user_id: state.vkUserId, concert_id: concertId, vk_params: state.vkParams||undefined})
+      body: JSON.stringify({vk_user_id: state.vkUserId, concert_id: concertId})
     });
     const j = await r.json().catch(()=>null);
     if(!j || !j.success){
