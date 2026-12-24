@@ -81,6 +81,21 @@ function esc(s) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
 
+/* Фиды отдают описания с HTML-сущностями (&laquo;, &nbsp;, &mdash;).
+   Декодируем их до esc, иначе на экране буквальные &laquo;. Сырые теги
+   прячем от textarea, чтобы они не исчезли как разметка: их всё равно
+   экранирует esc. */
+function decodeEntities(s) {
+  s = String(s == null ? '' : s);
+  if (s.indexOf('&') === -1) return s;
+  var L = '\u0000L\u0000', G = '\u0000G\u0000';
+  s = s.replace(/</g, L).replace(/>/g, G);
+  var ta = document.createElement('textarea');
+  ta.innerHTML = s;
+  s = ta.value;
+  return s.split(L).join('<').split(G).join('>');
+}
+
 const MONTHS = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const WD = ['Воскресенье','Понедельник','Вторник','Среда','Четверг','Пятница','Суббота'];
 const WD_SHORT = ['вс','пн','вт','ср','чт','пт','сб'];
@@ -1083,6 +1098,31 @@ async function ensurePlaces(citySlug) {
 // pills). Пустые поля заполняем, заполненные не трогаем; описание
 // доезжает с VK-разметкой [club1|..] — сайт отрендерит её сам.
 let _parseTimer = null, _parseLast = '', _parsedVals = {};
+function normalizePlaceName(v) {
+  return String(v || '').toLowerCase().replace(/ё/g, 'е')
+    .replace(/[«»"'`]/g, '').replace(/\s+/g, ' ').trim();
+}
+async function applyParsedPlace(d) {
+  const inp = $('#event-place');
+  if (!inp || !d || !d.place_name) return true;
+  const cityEl = document.querySelector('#event-form [name="city"]');
+  const items = await ensurePlaces(cityEl ? cityEl.value : '');
+  const want = normalizePlaceName(d.place_name);
+  if (!want) return true;
+  const hit = items.find(p => normalizePlaceName(p.name) === want)
+    || items.find(p => normalizePlaceName(p.short_name) === want)
+    || items.find(p => {
+      const n = normalizePlaceName(p.name);
+      return n && (n.includes(want) || want.includes(n));
+    });
+  if (hit) {
+    inp.value = hit.name;
+    inp.dataset.value = hit.slug;
+    inp.dataset.ready = '1';
+    return true;
+  }
+  return false;
+}
 function fillParsedSource(d) {
   const set = (name, val) => {
     if (val === null || val === undefined || val === '') return;
@@ -1103,6 +1143,27 @@ function fillParsedSource(d) {
   set('description', d.description);
   set('image', d.image);
   set('tickets', d.tickets);
+  // Город и заведение из адреса встречи VK: город меняем только если он
+  // есть в селекте; заведение подбираем по справочнику площадок (если
+  // точного совпадения нет — подскажем выбрать вручную).
+  if (d.city) {
+    const cityEl = document.querySelector('#event-form [name="city"]');
+    if (cityEl && Array.from(cityEl.options).some(o => o.value === d.city)
+        && (!cityEl.value || (('city' in _parsedVals) && cityEl.value === _parsedVals.city))) {
+      cityEl.value = d.city;
+      _parsedVals.city = d.city;
+      cityEl.dispatchEvent(new Event('change'));
+    }
+  }
+  if (d.place_name && entityType() !== 'place') {
+    applyParsedPlace(d).then(ok => {
+      if (ok) return;
+      const note = $('#parse-note');
+      if (note && note.style.display !== 'none') {
+        note.textContent += ` Площадка «${d.place_name}» не найдена в справочнике — выберите вручную.`;
+      }
+    }).catch(() => {});
+  }
 }
 function autoParseSource(url) {
   const input = $('#event-form [name="source_url"]');
@@ -1795,7 +1856,7 @@ function cardHTML(c, opts={}){
 
 /* --- linkify (порт extras.py urlize для описаний) --- */
 function linkify(s){
-  s = String(s||'').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  s = decodeEntities(s).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   let t = esc(s);
   t = t.replace(/\[<a[^>]*href="https?:\/\/vk\.(?:com|ru)\/(event|club|id|public)(\d+)[^"]*"[^>]*>https?:\/\/vk\.[^|]+\|([^<]+)<\/a>\s*([^\]]*)\]/g,
     function(m, type, id, t1, t2){ return `<a href="https://vk.com/${type}${id}" target="_blank" rel="noopener">${(t1+' '+t2).trim()}</a>`; });
