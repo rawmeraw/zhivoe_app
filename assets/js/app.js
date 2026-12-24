@@ -105,8 +105,30 @@ function fmtDateTime(iso, time) {
   const t = time ? ` ${String(time).slice(0, 5)}` : '';
   return `${WD_SHORT[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}${t}`;
 }
+// Цена не указана: None/пусто или 0 при наличии билетной ссылки
+// (легаси-ноль парсеров). Как price_unknown на сайте — «бесплатно»
+// показываем только для явного 0 БЕЗ ссылки на билеты.
+function appTicketLinks(c){
+  const offers = [].concat(c && c.platform_prices || [], c && c.ticket_offers || [],
+    c && c.platform_offers || []).filter(Boolean);
+  return !!(c && (c.tickets || c.ticket_url)) || offers.some(o => o && o.url);
+}
+function isPriceUnknown(c) {
+  const p = c && c.price;
+  if (p !== null && p !== undefined && p !== '' && Number(p) > 0) return false;
+  const offers = [].concat(c && c.platform_prices || [], c && c.ticket_offers || [],
+    c && c.platform_offers || []).filter(Boolean);
+  if (offers.some(o => o && Number(o.price) > 0)) return false;
+  if (p === null || p === undefined || p === '') return true;
+  if (c && (c.is_sold_out || c.is_cancelled)) return false;
+  return appTicketLinks(c);
+}
+function isExplicitFree(c) {
+  const p = c && c.price;
+  return p !== null && p !== undefined && p !== '' && Number(p) === 0 && !isPriceUnknown(c);
+}
 function fmtPrice(c) {
-  if (c.price === 0) return 'бесплатно';
+  if (isExplicitFree(c)) return 'бесплатно';
   if (c.price) return `${c.price} ₽`;
   return '';
 }
@@ -1662,7 +1684,6 @@ function buyBtnLabel(price, offers, brand){
     const min = Math.min.apply(null, list.map(o=>Number(o.price)));
     return 'Купить от ' + min.toLocaleString('ru-RU') + ' руб.';
   }
-  if(price===0 && !(offers&&offers.length)) return 'Бесплатно';
   if(Number(price)>0) return 'Купить от ' + Number(price).toLocaleString('ru-RU') + ' руб.';
   return 'Купить билеты';
 }
@@ -1706,8 +1727,7 @@ function cardBuyChipHTML(c){
   if(!url) return '';
   const effPrice = (c.ticket_price!=null && Number(c.ticket_price)>0) ? Number(c.ticket_price) : c.price;
   let label;
-  if(c.price===0) label='Бесплатно';
-  else if(effPrice) label=`Купить от ${effPrice} руб.`;
+  if(effPrice) label=`Купить от ${effPrice} руб.`;
   else label='Купить билет';
   if(c.old_price && effPrice && c.old_price>effPrice)
     label = `<s class="card-buy-chip-old">${esc(String(c.old_price))} руб.</s> ${esc(String(effPrice))} руб.`;
@@ -1728,7 +1748,7 @@ function cardHTML(c, opts={}){
   const ratingNum = parseFloat(c.cached_rating||0);
   let ratingBadge='';
   if(ratingVal && ratingNum>=4) ratingBadge = `<div class="card-rating-badge ${ratingNum>=5?'featured':''}"><i class="fa-solid fa-star"></i> ${esc(ratingVal)}</div>`;
-  let priceTag = c.price===0? 'бесплатно' : c.price? `${c.price}руб.`: '';
+  let priceTag = isExplicitFree(c)? 'бесплатно' : (c.price? `${c.price}руб.`: '');
   let tagHtml='';
   if(!isTop10){
     if(c.tags && c.tags.length){
@@ -2104,7 +2124,7 @@ function renderDetail(c, isFull){
   const routeHref = coords ? `https://yandex.ru/maps/?rtext=~${esc(coords)}` : '';
   const tickets = c.tickets || '';
   // Цена в «крошках» не нужна, если есть кнопка покупки — она её уже показывает.
-  const pricePart = tickets ? '' : (c.price===0 ? ' › Бесплатно' : (c.price ? ` › от ${c.price}руб.` : ''));
+  const pricePart = tickets ? '' : (isExplicitFree(c) ? ' › Бесплатно' : (c.price ? ` › от ${c.price}руб.` : ''));
   const infoStr = [datePart||'Дата уточняется', venuePart||''].filter(Boolean).join(' › ') + pricePart;
   // description_html приходит уже отрендеренным с сайта (vk_urlize →
   // enhanced_urlize → linebreaks — все шаблонные теги); fallback — linkify.
@@ -2284,7 +2304,7 @@ function renderAfishaHero() {
     : `<div class="venue-hero__img venue-hero__img--ph"></div>`;
   const meta = [
     c.time ? String(c.time).slice(0, 5) : '',
-    c.price === 0 ? 'бесплатно' : (c.price ? `от ${c.price} руб.` : ''),
+    isExplicitFree(c) ? 'бесплатно' : (c.price ? `от ${c.price} руб.` : ''),
   ].filter(Boolean).join(' · ');
   box.innerHTML = `<a class="venue-hero" href="#/event/${esc(c.slug || '')}/" data-slug="${esc(c.slug || '')}">
     ${img}
