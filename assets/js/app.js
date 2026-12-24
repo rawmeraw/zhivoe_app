@@ -714,7 +714,7 @@ window.permTrackView = function (concertId) {
 };
 
 let bandSel = [];          // [{id,name}]; id=0 — новая группа (по имени)
-let tagSel = [];           // [{id,name}]; id=0 — новый тег (по имени)
+let tagSel = [];           // [{id,name}] — только существующие теги из справочника
 
 // Заведение: ввод части названия -> список заведений города, выбор — slug.
 async function wirePlaceCombo(c) {
@@ -817,7 +817,7 @@ function wireTagCombo(c) {
     .filter(t => t.name);
   const render = () => {
     chips.innerHTML = tagSel.map((t, i) =>
-      `<span class="chip">${esc(t.name)}${t.id === 0 ? ' <small>(новый)</small>' : ''}` +
+      `<span class="chip">${esc(t.name)}` +
       `<button type="button" data-chip="${i}" aria-label="Убрать">×</button></span>`).join('');
   };
   render();
@@ -827,33 +827,69 @@ function wireTagCombo(c) {
     tagSel.splice(+btn.dataset.chip, 1);
     render();
   });
+  // В списке только существующие теги: новые из мини-аппа не заводим —
+  // в справочнике плодятся дубли («рок»/«Rock»/«РОК»). Enter ставит
+  // подсвеченный (или первый) вариант, неизвестное имя не проходит.
+  let items = [];
+  const setActive = i => {
+    items.forEach((el, k) => el.classList.toggle('is-active', k === i));
+    if (items[i]) items[i].scrollIntoView({ block: 'nearest' });
+  };
   const paint = async () => {
     const q = (inp.value || '').trim();
-    if (!q) { list.classList.remove('is-open'); return; }
     const resp = await api(`/app/${ENTITY_SLUG}/manage/tags/?q=${encodeURIComponent(q)}`);
     const hits = (resp.ok && resp.data && resp.data.results) || [];
     const have = new Set(tagSel.map(t => t.id || t.name.toLowerCase()));
-    list.innerHTML = hits.filter(h => !have.has(h.id) && !have.has(h.name.toLowerCase())).map(h =>
-      `<div class="cb-item" data-id="${h.id}" data-name="${esc(h.name)}">${esc(h.name)}</div>`
-    ).join('') || `<div class="cb-empty">в списке нет — Enter добавит новый тег</div>`;
+    items = hits.filter(h => !have.has(h.id) && !have.has(h.name.toLowerCase()))
+      .map(h => {
+        const el = document.createElement('div');
+        el.className = 'cb-item';
+        el.dataset.id = h.id;
+        el.dataset.name = h.name;
+        el.textContent = h.name;
+        return el;
+      });
+    list.innerHTML = '';
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'cb-empty';
+      empty.textContent = q ? 'такого тега в справочнике нет — выберите из списка'
+        : 'в справочнике пока нет тегов';
+      list.appendChild(empty);
+    } else {
+      items.forEach(el => list.appendChild(el));
+      setActive(0);
+    }
     list.classList.add('is-open');
   };
   let t = null;
-  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(paint, 250); });
+  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(paint, 200); });
+  // Пустой ввод = сразу список ходовых тегов, без обязательного запроса.
+  inp.addEventListener('focus', () => { clearTimeout(t); paint(); });
   list.addEventListener('mousedown', e => {
     const it = e.target.closest('.cb-item');
     if (!it) return;
     e.preventDefault();
     tagSel.push({ id: +it.dataset.id, name: it.dataset.name });
-    inp.value = ''; render(); list.classList.remove('is-open');
+    inp.value = ''; items = []; render(); list.classList.remove('is-open');
   });
   inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!items.length) return;
+      e.preventDefault();
+      const cur = items.findIndex(el => el.classList.contains('is-active'));
+      const next = e.key === 'ArrowDown'
+        ? Math.min(cur + 1, items.length - 1) : Math.max(cur - 1, 0);
+      setActive(next);
+      return;
+    }
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    const name = (inp.value || '').trim();
-    if (!name || tagSel.some(b => b.name.toLowerCase() === name.toLowerCase())) return;
-    tagSel.push({ id: 0, name });
-    inp.value = ''; render(); list.classList.remove('is-open');
+    if (!list.classList.contains('is-open')) return;
+    const pick = list.querySelector('.cb-item.is-active') || items[0];
+    if (!pick) { toast('Такого тега нет — выберите из списка'); return; }
+    tagSel.push({ id: +pick.dataset.id, name: pick.dataset.name });
+    inp.value = ''; items = []; render(); list.classList.remove('is-open');
   });
   inp.addEventListener('blur', () => setTimeout(() => list.classList.remove('is-open'), 120));
 }
@@ -1296,15 +1332,15 @@ async function openEventForm(id) {
   </fieldset>`;
   const tagField = `<fieldset class="venue-form-fieldset"><legend>Теги</legend>
     <div class="cb"><input type="text" id="event-tag-input" class="cb-input"
-      placeholder="Начните вводить тег — можно добавить новый" autocomplete="off">
+      placeholder="Начните вводить тег или откройте список" autocomplete="off">
       <div class="cb-list" id="tag-list"></div></div>
     <div class="chips" id="tag-chips"></div>
-    <p class="venue-hint">Выберите существующие жанры/теги или добавьте новый — он создастся при сохранении.</p>
+    <p class="venue-hint">Только существующие жанры/теги из списка: новые создаёт редактор на сайте, иначе справочник тонет в дублях.</p>
   </fieldset>`;
   $('#event-form-page').innerHTML = `
     <h2 class="section-title"><span>${c ? 'Редактировать концерт' : 'Новый концерт'}</span></h2>
     <form id="event-form" class="venue-form">
-      <label>Ссылка на источник (пост/встреча VK)<input type="text" name="source_url" placeholder="https://vk.com/wall-29932250_1524" autocomplete="off" inputmode="url"></label>
+      <label>Ссылка на источник (пост/встреча/сообщество VK)<input type="text" name="source_url" placeholder="https://vk.com/wall-29932250_1524" autocomplete="off" inputmode="url"></label>
       <p class="venue-hint" id="parse-note" style="display:none"></p>
       <label>Название<input type="text" name="title" required maxlength="100" value="${esc(c?.title || '')}"></label>
       <div class="venue-form-row">
@@ -1361,7 +1397,6 @@ async function submitEventForm(ev, id) {
   body.band_ids = bandSel.filter(b => b.id > 0).map(b => b.id);
   body.band_names = bandSel.filter(b => b.id === 0).map(b => b.name);
   body.tag_ids = tagSel.filter(t => t.id > 0).map(t => t.id);
-  body.tag_names = tagSel.filter(t => t.id === 0).map(t => t.name);
   const resp = await api(
     `/app/${ENTITY_SLUG}/manage/events/${id ? id + '/' : ''}`,
     { method: id ? 'PATCH' : 'POST', body });

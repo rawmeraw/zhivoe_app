@@ -236,7 +236,7 @@ body.map-fullscreen #app,body.pl-map-fs #app{overflow:visible !important}
    тёмный градиент снизу с белым текстом, как horizontal-slider.css. */
 .concert-card{position:relative;flex:0 0 240px;width:240px;height:300px;border-radius:var(--card-radius);overflow:hidden;background:var(--card-bg-color,#f0f0f0);display:block;text-decoration:none;color:var(--dark)}
 .card-img-wrapper{position:absolute;inset:0;width:100%;height:100%;border-radius:var(--card-radius);overflow:hidden;background:linear-gradient(135deg,#e8e8e8,#f5f5f5)}
-.card-img{width:100%;height:100%;object-fit:cover;object-position:center 12%;display:block}
+.card-img{width:100%;height:100%;object-fit:cover;object-position:center 12%;display:block;transform:translateZ(0)}
 .card-img-placeholder{width:100%;height:100%;background:linear-gradient(135deg,#e8e8e8,#f5f5f5)}
 .card-like{position:absolute;top:12px;right:12px;min-width:32px;height:32px;border-radius:999px;background:rgba(255,255,255,.9);display:flex;align-items:center;justify-content:center;gap:3px;padding:0 8px;cursor:pointer;z-index:6;overflow:visible}
 .card-like i{color:#ccc;font-size:14px;transition:transform .2s ease,color .2s ease}
@@ -262,7 +262,11 @@ body.map-fullscreen #app,body.pl-map-fs #app{overflow:visible !important}
    Пушкинская карта под бейджем рейтинга (top:52px, left:12px). */
 .card-badge.sold-out-badge{background:#5c5c66}
 .card-badge.pushkin-badge{top:52px;bottom:auto;left:12px;right:auto;background:#fff;color:#b00020}
-/* Чип покупки на карточке — зеркало site card-buy-chip (градиенты брендов) */
+/* Чип покупки на карточке — зеркало site card-buy-chip (градиенты брендов).
+   will-change держим постоянным, а картинку подняли в свой слой
+   (translateZ выше): без этого ховер чипа (transform + box-shadow внутри
+   .card-img-wrapper с overflow:hidden) перестраивал дерево слоёв и
+   заново растеризовал фото — по карточке шла видимая вспышка. */
 .card-buy-chip{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);z-index:6;display:inline-flex;align-items:center;gap:6px;padding:10px 18px;border-radius:12px;background:linear-gradient(135deg,var(--red,#e14425) 0%,#ff6b4a 100%);color:#fff !important;font-weight:700;font-size:12px;line-height:1;letter-spacing:.01em;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 15px rgba(225,68,37,.4),0 0 22px rgba(225,68,37,.4),inset 0 1px 0 rgba(255,255,255,.2);cursor:pointer;text-decoration:none;transition:transform .3s ease,box-shadow .3s ease}
 .card-buy-chip:hover{transform:translateX(-50%) translateY(-2px) scale(1.05);color:#fff !important}
 .card-buy-chip:active{transform:translateX(-50%) translateY(0) scale(1)}
