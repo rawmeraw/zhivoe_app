@@ -1363,7 +1363,9 @@ async function vkAuthToken() {
   }
   if (!apiId) return '';
   try {
-    const auth = await bridge.send('VKWebAppGetAuthToken', { apiId, scope: '' });
+    // Параметр события VK Bridge — именно app_id (apiId он игнорирует,
+    // и токен не выдаётся).
+    const auth = await bridge.send('VKWebAppGetAuthToken', { app_id: apiId, scope: '' });
     return (auth && auth.access_token) || '';
   } catch (e) {
     return '';
