@@ -714,6 +714,7 @@ window.permTrackView = function (concertId) {
 };
 
 let bandSel = [];          // [{id,name}]; id=0 — новая группа (по имени)
+let tagSel = [];           // [{id,name}]; id=0 — новый тег (по имени)
 
 // Заведение: ввод части названия -> список заведений города, выбор — slug.
 async function wirePlaceCombo(c) {
@@ -803,6 +804,55 @@ function wireBandCombo(c) {
     const name = (inp.value || '').trim();
     if (!name || bandSel.some(b => b.name.toLowerCase() === name.toLowerCase())) return;
     bandSel.push({ id: 0, name });
+    inp.value = ''; render(); list.classList.remove('is-open');
+  });
+  inp.addEventListener('blur', () => setTimeout(() => list.classList.remove('is-open'), 120));
+}
+
+function wireTagCombo(c) {
+  const inp = $('#event-tag-input'), list = $('#tag-list'), chips = $('#tag-chips');
+  if (!inp) return;
+  const names = (c && c.tag_names) || [];
+  tagSel = ((c && c.tag_ids) || []).map((id, i) => ({ id, name: names[i] || '' }))
+    .filter(t => t.name);
+  const render = () => {
+    chips.innerHTML = tagSel.map((t, i) =>
+      `<span class="chip">${esc(t.name)}${t.id === 0 ? ' <small>(новый)</small>' : ''}` +
+      `<button type="button" data-chip="${i}" aria-label="Убрать">×</button></span>`).join('');
+  };
+  render();
+  chips.addEventListener('click', e => {
+    const btn = e.target.closest('[data-chip]');
+    if (!btn) return;
+    tagSel.splice(+btn.dataset.chip, 1);
+    render();
+  });
+  const paint = async () => {
+    const q = (inp.value || '').trim();
+    if (!q) { list.classList.remove('is-open'); return; }
+    const resp = await api(`/app/${ENTITY_SLUG}/manage/tags/?q=${encodeURIComponent(q)}`);
+    const hits = (resp.ok && resp.data && resp.data.results) || [];
+    const have = new Set(tagSel.map(t => t.id || t.name.toLowerCase()));
+    list.innerHTML = hits.filter(h => !have.has(h.id) && !have.has(h.name.toLowerCase())).map(h =>
+      `<div class="cb-item" data-id="${h.id}" data-name="${esc(h.name)}">${esc(h.name)}</div>`
+    ).join('') || `<div class="cb-empty">в списке нет — Enter добавит новый тег</div>`;
+    list.classList.add('is-open');
+  };
+  let t = null;
+  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(paint, 250); });
+  list.addEventListener('mousedown', e => {
+    const it = e.target.closest('.cb-item');
+    if (!it) return;
+    e.preventDefault();
+    tagSel.push({ id: +it.dataset.id, name: it.dataset.name });
+    inp.value = ''; render(); list.classList.remove('is-open');
+  });
+  inp.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const name = (inp.value || '').trim();
+    if (!name || tagSel.some(b => b.name.toLowerCase() === name.toLowerCase())) return;
+    tagSel.push({ id: 0, name });
     inp.value = ''; render(); list.classList.remove('is-open');
   });
   inp.addEventListener('blur', () => setTimeout(() => list.classList.remove('is-open'), 120));
@@ -1244,6 +1294,13 @@ async function openEventForm(id) {
     <div class="chips" id="band-chips"></div>
     <p class="venue-hint">Выберите группу из списка или введите новое название — оно создастся при сохранении.</p>
   </fieldset>`;
+  const tagField = `<fieldset class="venue-form-fieldset"><legend>Теги</legend>
+    <div class="cb"><input type="text" id="event-tag-input" class="cb-input"
+      placeholder="Начните вводить тег — можно добавить новый" autocomplete="off">
+      <div class="cb-list" id="tag-list"></div></div>
+    <div class="chips" id="tag-chips"></div>
+    <p class="venue-hint">Выберите существующие жанры/теги или добавьте новый — он создастся при сохранении.</p>
+  </fieldset>`;
   $('#event-form-page').innerHTML = `
     <h2 class="section-title"><span>${c ? 'Редактировать концерт' : 'Новый концерт'}</span></h2>
     <form id="event-form" class="venue-form">
@@ -1261,6 +1318,7 @@ async function openEventForm(id) {
       ${cityField}
       ${placeField}
       ${bandField}
+      ${tagField}
       <label>Описание<textarea name="description">${esc(c?.description || '')}</textarea></label>
       <label>Картинка (URL)<input type="text" name="image" value="${esc(c?.image_raw || '')}" placeholder="https://…"></label>
       <label>Ссылка на билеты<input type="text" name="tickets" value="${esc(c?.tickets_raw || '')}" placeholder="https://…"></label>
@@ -1274,6 +1332,7 @@ async function openEventForm(id) {
   wireSourceAutoParse();
   if (vtype !== 'place') wirePlaceCombo(c);
   wireBandCombo(c);
+  wireTagCombo(c);
 }
 
 async function submitEventForm(ev, id) {
@@ -1301,6 +1360,8 @@ async function submitEventForm(ev, id) {
   }
   body.band_ids = bandSel.filter(b => b.id > 0).map(b => b.id);
   body.band_names = bandSel.filter(b => b.id === 0).map(b => b.name);
+  body.tag_ids = tagSel.filter(t => t.id > 0).map(t => t.id);
+  body.tag_names = tagSel.filter(t => t.id === 0).map(t => t.name);
   const resp = await api(
     `/app/${ENTITY_SLUG}/manage/events/${id ? id + '/' : ''}`,
     { method: id ? 'PATCH' : 'POST', body });
@@ -1827,14 +1888,14 @@ function cardHTML(c, opts={}){
       else tagHtml = `<span class="tag">${first}</span>`;
     }
   }
-  const venue = esc(c.place_name||c.place?.name||'');
-  // Краткое название заведения: short_name (если задан), иначе name.
-  // У не-площадочных сущностей (исполнитель/лейбл) концерты идут по
-  // разным площадкам и городам — добавляем город; у площадки он один.
+  // У витрины заведения название площадки на карточке не показываем —
+  // и так понятно, где концерт. У исполнителя/лейбла концерты идут по
+  // разным площадкам и городам: кратко название заведения + город.
   const venueType = (state.venue && state.venue.type) || 'place';
   const placeShort = c.place?.short_name || c.place?.name || c.place_name || '';
-  const venueLine = [placeShort,
-    venueType !== 'place' ? (c.city_name || '') : ''].filter(Boolean).join(' · ');
+  const venueLine = venueType !== 'place'
+    ? [placeShort, c.city_name || ''].filter(Boolean).join(' · ')
+    : '';
   const bg = c.bg_color || hashColor(c.slug||venue||String(c.id));
   const imgUrl = c.main_image ? optimizeMiniImage(c.main_image) : '';
   const img = imgUrl? `<img class="card-img" src="${esc(imgUrl)}" alt="${esc(c.title)}" loading="lazy" decoding="async">` : `<div class="card-img-placeholder"></div>`;
@@ -2181,7 +2242,8 @@ function renderDetail(c, isFull){
   }
   const dObj = c.date ? parseISO(c.date) : null;
   const datePart = dObj ? `${fmtHeaderDate(dObj)}${c.time? ' в '+c.time.slice(0,5):''}` : '';
-  const venuePart = c.place_name||c.place?.name||'';
+  // В витрине площадки название заведения в деталке не нужно.
+  const venuePart = entityType() === 'place' ? '' : (c.place_name||c.place?.name||'');
   const imgUrl = c.main_image || '';
   const isPastEvent = c.date && c.date < state.todayISO;
   const heroImg = imgUrl ? `<img class="detail__img${isPastEvent?' detail__img--past':''}" src="${esc(imgUrl)}" alt="${esc(c.title)}">` : `<div class="detail__img detail__img--placeholder"></div>`;
