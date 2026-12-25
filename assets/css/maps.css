@@ -2237,10 +2237,10 @@ a.pl-map-balloon__venue-name:hover {
 @media(min-width:769px){.pl-header #afisha-dropdown{display:inline-block}}
 
 /* Шрифты карты как на сайте (09.12.2026): заголовок балуна и календарь —
-   Cakra (дисплейный), текст балуна — Roboto Slab. Раньше здесь Jost/системные. */
+   Unbounded (дисплейный), текст балуна — Roboto Slab. Раньше здесь Jost/системные. */
 .pl-map-balloon{font-family:'Roboto Slab',Georgia,serif}
-.pl-map-balloon__title{font-family:'Cakra','Roboto Slab',Arial,sans-serif}
-.pl-map-mcal__label,.pl-map-mcal__day,.pl-map-mcal__wd{font-family:'Cakra','Roboto Slab',Arial,sans-serif}
+.pl-map-balloon__title{font-family:'Unbounded','Roboto Slab',Arial,sans-serif}
+.pl-map-mcal__label,.pl-map-mcal__day,.pl-map-mcal__wd{font-family:'Unbounded','Roboto Slab',Arial,sans-serif}
 
 /* Раскрытие балуна «Подробнее» как на сайте (09.12.2026): десктоп —
    шире в обе стороны + липкая шапка; мобильная шторка — до самого верха. */
